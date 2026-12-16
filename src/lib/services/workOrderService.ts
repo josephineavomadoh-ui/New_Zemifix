@@ -7,6 +7,7 @@ import {
 import { generateUuidV7 } from '../uuid';
 import { appendAuditLog } from './auditService';
 import { notifyStaff, notifyCustomerContact } from './notificationService';
+import { advancePmPlanOnCompletion } from './preventiveSchedulerService';
 
 const securityAccessScopes = new Set<string>([
   'Company',
@@ -329,11 +330,21 @@ export async function getWorkOrders(user: AuthenticatedUser, existingTx?: Prisma
         departmentId: true,
         assignedUserId: true,
         supervisorUserId: true,
+        customerId: true,
+        siteId: true,
+        contractId: true,
+        slaPolicyId: true,
+        slaResponseTargetMinutes: true,
+        slaResolutionTargetMinutes: true,
         asset: { select: { id: true, name: true, assetTag: true, status: true, imageUrl: true } },
         location: { select: { id: true, name: true, code: true } },
         branch: { select: { id: true, name: true, code: true } },
         supervisorUser: { select: { id: true, name: true, email: true } },
         assignedUser: { select: { id: true, name: true, email: true } },
+        customer: { select: { id: true, name: true, customerNumber: true } },
+        site: { select: { id: true, name: true } },
+        contract: { select: { id: true, contractNumber: true } },
+        slaPolicy: { select: { id: true, name: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
@@ -378,11 +389,21 @@ export async function getPaginatedWorkOrders(
           departmentId: true,
           assignedUserId: true,
           supervisorUserId: true,
+          customerId: true,
+          siteId: true,
+          contractId: true,
+          slaPolicyId: true,
+          slaResponseTargetMinutes: true,
+          slaResolutionTargetMinutes: true,
           asset: { select: { id: true, name: true, assetTag: true, status: true, imageUrl: true } },
           location: { select: { id: true, name: true, code: true } },
           branch: { select: { id: true, name: true, code: true } },
           supervisorUser: { select: { id: true, name: true, email: true } },
           assignedUser: { select: { id: true, name: true, email: true } },
+          customer: { select: { id: true, name: true, customerNumber: true } },
+          site: { select: { id: true, name: true } },
+          contract: { select: { id: true, contractNumber: true } },
+          slaPolicy: { select: { id: true, name: true } },
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
@@ -602,6 +623,10 @@ export async function transitionWorkOrderStatus(
         ...(params.newStatus === 'CANCELLED' ? { cancellationReason: params.reason } : {}),
       },
     });
+
+    if (params.newStatus === 'COMPLETED' && currentStatus !== 'COMPLETED') {
+      await advancePmPlanOnCompletion(wo.id, tx);
+    }
 
     const statusHistUuid = generateUuidV7();
     await tx.$executeRaw`
@@ -844,5 +869,136 @@ export async function recordWorkOrderPart(
     }
 
     return part;
+  }, existingTx);
+}
+
+export async function batchAssignWorkOrders(
+  user: AuthenticatedUser,
+  params: {
+    workOrderIds: string[];
+    assignedUserId: string;
+    notes?: string;
+  },
+  existingTx?: Prisma.TransactionClient
+) {
+  return await withWorkOrderContext(user, async (tx) => {
+    if (!params.workOrderIds || params.workOrderIds.length === 0) {
+      throw new Error('INVALID_INPUT: At least one work order ID is required for batch assignment.');
+    }
+
+    const targetUser = await tx.user.findUnique({ where: { id: params.assignedUserId } });
+    if (!targetUser || !targetUser.isActive || targetUser.deletedAt !== null) {
+      throw new Error('TARGET_USER_NOT_FOUND: Target assigned technician is inactive or does not exist.');
+    }
+
+    const scopeFilter = await getScopedWorkOrderFilter(user, tx);
+
+    const workOrders = await tx.workOrder.findMany({
+      where: {
+        id: { in: params.workOrderIds },
+        ...scopeFilter,
+        deletedAt: null,
+      },
+    });
+
+    if (workOrders.length === 0) {
+      throw new Error('NO_ACCESSIBLE_WORK_ORDERS: None of the target work orders were found in your access scope.');
+    }
+
+    const updatedWorkOrders: any[] = [];
+
+    for (const wo of workOrders) {
+      const updated = await tx.workOrder.update({
+        where: { id: wo.id },
+        data: {
+          assignedUserId: params.assignedUserId,
+          ...(wo.status === 'OPEN' || wo.status === 'APPROVED' ? { status: 'ASSIGNED' } : {}),
+        },
+      });
+
+      const assignHistUuid = generateUuidV7();
+      await tx.$executeRaw`
+        INSERT INTO "work_order_assignment_history" ("id", "workOrderId", "assignedUserId", "assignedByUserId", "assignedAt")
+        VALUES (${assignHistUuid}::uuid, ${wo.id}::uuid, ${params.assignedUserId}::uuid, ${user.id}::uuid, NOW())
+      `;
+
+      await appendAuditLog(tx, {
+        actorUserId: user.id,
+        action: 'BATCH_ASSIGNED_WORK_ORDER',
+        resource: 'work_order',
+        resourceId: wo.id,
+        payload: { workOrderNumber: wo.workOrderNumber, assignedUserId: params.assignedUserId, notes: params.notes },
+      });
+
+      await notifyStaff(tx, {
+        recipientUserId: params.assignedUserId,
+        eventType: 'WORK_ORDER_ASSIGNED',
+        eventKey: `batch-assigned:${wo.id}:${Date.now()}`,
+        variables: { workOrderNumber: wo.workOrderNumber },
+        context: { branchId: wo.branchId, departmentId: wo.departmentId },
+        link: `/work-orders/${wo.id}`,
+      });
+
+      updatedWorkOrders.push(updated);
+    }
+
+    return { assignedCount: updatedWorkOrders.length, workOrders: updatedWorkOrders };
+  }, existingTx);
+}
+
+export async function rescheduleWorkOrder(
+  user: AuthenticatedUser,
+  params: {
+    workOrderId: string;
+    plannedStart?: Date | null;
+    plannedEnd?: Date | null;
+    estimatedHours?: number;
+    assignedUserId?: string | null;
+    notes?: string;
+  },
+  existingTx?: Prisma.TransactionClient
+) {
+  return await withWorkOrderContext(user, async (tx) => {
+    const scopeFilter = await getScopedWorkOrderFilter(user, tx);
+    const wo = await tx.workOrder.findFirst({
+      where: { id: params.workOrderId, ...scopeFilter, deletedAt: null },
+    });
+
+    if (!wo) {
+      throw new Error('WORK_ORDER_NOT_FOUND: Work order not found or not in user scope.');
+    }
+
+    if (params.assignedUserId) {
+      const targetUser = await tx.user.findUnique({ where: { id: params.assignedUserId } });
+      if (!targetUser || !targetUser.isActive || targetUser.deletedAt !== null) {
+        throw new Error('TARGET_USER_NOT_FOUND: Assigned user is inactive or does not exist.');
+      }
+    }
+
+    const updated = await tx.workOrder.update({
+      where: { id: wo.id },
+      data: {
+        ...(params.plannedStart !== undefined ? { plannedStart: params.plannedStart } : {}),
+        ...(params.plannedEnd !== undefined ? { plannedEnd: params.plannedEnd } : {}),
+        ...(params.estimatedHours !== undefined ? { estimatedHours: new Prisma.Decimal(params.estimatedHours) } : {}),
+        ...(params.assignedUserId !== undefined ? { assignedUserId: params.assignedUserId } : {}),
+        ...(params.assignedUserId && (wo.status === 'OPEN' || wo.status === 'APPROVED') ? { status: 'ASSIGNED' } : {}),
+      },
+    });
+
+    await appendAuditLog(tx, {
+      actorUserId: user.id,
+      action: 'RESCHEDULED_WORK_ORDER',
+      resource: 'work_order',
+      resourceId: wo.id,
+      payload: {
+        workOrderNumber: wo.workOrderNumber,
+        plannedStart: params.plannedStart,
+        plannedEnd: params.plannedEnd,
+        assignedUserId: params.assignedUserId,
+      },
+    });
+
+    return updated;
   }, existingTx);
 }

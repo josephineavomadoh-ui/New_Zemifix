@@ -2,13 +2,15 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ShieldCheck, Plus, Check, ArrowRight } from 'lucide-react';
+import { ShieldCheck, Plus, Check, ArrowRight, AlertCircle } from 'lucide-react';
 import { PageHeader } from '@/src/components/ui/PageHeader';
 import { EmptyState } from '@/src/components/ui/EmptyState';
 import { LoadingSkeleton } from '@/src/components/ui/LoadingSkeleton';
 import { StatusBadge } from '@/src/components/ui/StatusBadge';
+import { useAuth } from '@/src/lib/auth-context';
 
 export default function ContractsPage() {
+  const { isContractor, loading: authLoading } = useAuth();
   const [contracts, setContracts] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [policies, setPolicies] = useState<any[]>([]);
@@ -38,6 +40,8 @@ export default function ContractsPage() {
   };
 
   useEffect(() => {
+    if (!isContractor) return;
+
     fetchContracts();
 
     Promise.all([
@@ -49,7 +53,21 @@ export default function ContractsPage() {
       if (cData.customers?.[0]) setCustomerId(cData.customers[0].id);
       if (pData.policies?.[0]) setSlaPolicyId(pData.policies[0].id);
     });
-  }, []);
+  }, [isContractor]);
+
+  if (!authLoading && !isContractor) {
+    return (
+      <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-slate-800 space-y-2">
+        <div className="flex items-center gap-2 text-rose-900 font-semibold text-base">
+          <AlertCircle className="h-5 w-5 text-rose-600 shrink-0" />
+          <span>Access Denied — Contractor Operating Mode Required</span>
+        </div>
+        <p className="text-xs text-rose-700">
+          This account belongs to an organization operating in Facility Mode. Customer maintenance contracts and SLAs are available only to Contractor and Combined companies.
+        </p>
+      </div>
+    );
+  }
 
   const handleCreateContract = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -12,6 +12,7 @@ import { StatusBadge } from '@/src/components/ui/StatusBadge';
 import { PriorityBadge } from '@/src/components/ui/PriorityBadge';
 import { demoRequests, requestCategories } from '@/src/lib/demo/requests';
 import { branches } from '@/src/lib/demo/common';
+import { SearchableSelect } from '@/src/components/ui/SearchableSelect';
 import type { MaintenanceRequest, RequestStatus } from '@/src/lib/types';
 
 const STATUS_LABEL: Record<RequestStatus, string> = {
@@ -351,8 +352,19 @@ interface ReqFormState { title: string; description: string; requesterName: stri
 function CreateRequestModal({ open, onClose, onCreate }: { open: boolean; onClose: () => void; onCreate: (f: ReqFormState) => void }) {
   const blank: ReqFormState = { title: '', description: '', requesterName: '', requesterContact: '', department: 'Operations', branch: branches[0].name, location: '', assetName: '', assetTag: '', category: 'Breakdown', priority: 'Medium' };
   const [form, setForm] = useState<ReqFormState>(blank);
+  const [categories, setCategories] = useState<string[]>(requestCategories);
   const u = (p: Partial<ReqFormState>) => setForm((f) => ({ ...f, ...p }));
   const submit = (e: React.FormEvent) => { e.preventDefault(); if (!form.title || !form.requesterName || !form.location) return; onCreate(form); setForm(blank); };
+
+  const handleCreateCategory = (newCat: string) => {
+    const trimmed = newCat.trim();
+    if (!trimmed) return;
+    const exists = categories.some((c) => c.toLowerCase() === trimmed.toLowerCase());
+    if (!exists) {
+      setCategories((prev) => [...prev, trimmed]);
+    }
+    u({ category: trimmed });
+  };
 
   return (
     <Modal open={open} onClose={onClose} title="Submit Maintenance Request" subtitle="Submitted requests go into the triage queue." size="lg"
@@ -367,11 +379,29 @@ function CreateRequestModal({ open, onClose, onCreate }: { open: boolean; onClos
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Department"><input className={inputClass} value={form.department} onChange={(e) => u({ department: e.target.value })} /></Field>
-          <Field label="Branch"><select className={inputClass} value={form.branch} onChange={(e) => u({ branch: e.target.value })}>{branches.map((b) => <option key={b.id}>{b.name}</option>)}</select></Field>
+          <Field label="Branch">
+            <SearchableSelect
+              options={branches.map((b) => ({ value: b.name, label: b.name }))}
+              value={form.branch}
+              onChange={(val) => u({ branch: val })}
+              placeholder="Select branch..."
+              allowClear={false}
+            />
+          </Field>
         </div>
         <Field label="Location" required><input className={inputClass} value={form.location} onChange={(e) => u({ location: e.target.value })} placeholder="Building / Floor / Room" /></Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Category"><select className={inputClass} value={form.category} onChange={(e) => u({ category: e.target.value })}>{requestCategories.map((c) => <option key={c}>{c}</option>)}</select></Field>
+          <Field label="Category">
+            <SearchableSelect
+              options={categories.map((c) => ({ value: c, label: c }))}
+              value={form.category}
+              onChange={(val) => u({ category: val })}
+              placeholder="Select or create category..."
+              onCreateNew={handleCreateCategory}
+              createNewText="Create new category:"
+              allowClear={false}
+            />
+          </Field>
           <Field label="Priority"><select className={inputClass} value={form.priority} onChange={(e) => u({ priority: e.target.value })}><option>Low</option><option>Medium</option><option>High</option><option>Urgent</option></select></Field>
         </div>
       </form>

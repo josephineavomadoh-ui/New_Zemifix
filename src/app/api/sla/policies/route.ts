@@ -1,33 +1,23 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/src/lib/auth';
+import { NextResponse } from 'next/server';
+import { withApiSecurity } from '@/src/lib/authWrapper';
 import { createSlaPolicy, getSlaPolicies } from '@/src/lib/services/slaService';
 
-export async function GET(req: NextRequest) {
-  try {
-    const user = await getCurrentUser(req);
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
+export const GET = withApiSecurity(
+  { realm: 'STAFF', resource: 'settings', action: 'manage', requiredMode: 'contractor' },
+  async () => {
     const policies = await getSlaPolicies();
     return NextResponse.json({ policies, count: policies.length });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message ?? 'Failed to fetch SLA policies' }, { status: 500 });
   }
-}
+);
 
-export async function POST(req: NextRequest) {
-  try {
-    const user = await getCurrentUser(req);
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+export const POST = withApiSecurity(
+  { realm: 'STAFF', resource: 'settings', action: 'manage', requiredMode: 'contractor' },
+  async (req, { user }) => {
+    if (!user) return NextResponse.json({ error: 'UNAUTHORIZED: Active staff session required' }, { status: 401 });
 
     const body = await req.json();
     const policy = await createSlaPolicy(user, body);
 
     return NextResponse.json({ success: true, policy }, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message ?? 'Failed to create SLA policy' }, { status: 400 });
   }
-}
+);

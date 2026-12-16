@@ -3,6 +3,9 @@ import type { NextRequest } from 'next/server';
 import { verifySessionToken } from '@/src/lib/auth';
 
 const PUBLIC_PATHS = [
+  '/',
+  '/register',
+  '/activate',
   '/login',
   '/api/auth/login',
   '/api/auth/demo-session',
@@ -104,6 +107,23 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
+  // 3.5. Platform Super Admin Control Plane Security Isolation
+  if (pathname.startsWith('/platform-admin')) {
+    if (pathname === '/platform-admin/login') {
+      return response;
+    }
+    const platformCookie = request.cookies.get('zemifix_platform_session')?.value;
+    if (!platformCookie) {
+      const loginUrl = new URL('/platform-admin/login', request.url);
+      if (pathname !== '/platform-admin') {
+        loginUrl.searchParams.set('redirect', pathname);
+      }
+      return NextResponse.redirect(loginUrl);
+    }
+    // Authenticated Platform Admin request -> proceed directly without falling through to tenant session checks
+    return response;
+  }
+
   // 4. Role-Aware Navigation & Protection for Authenticated Sessions
   const sessionCookie = request.cookies.get('zemifix_session')?.value;
 
@@ -115,12 +135,12 @@ export async function middleware(request: NextRequest) {
       const isTechnician = userRole.toLowerCase().includes('technician');
 
       // Technicians attempting to access administrative dashboard routes are redirected to /pwa
-      if (isTechnician && (pathname === '/' || pathname.startsWith('/dashboard'))) {
+      if (isTechnician && pathname.startsWith('/dashboard')) {
         return NextResponse.redirect(new URL('/pwa', request.url));
       }
 
-      // Root path '/' or '/login' redirects authenticated users to their role default landing page
-      if (pathname === '/' || pathname === '/login') {
+      // '/login' redirects authenticated users to their role default landing page
+      if (pathname === '/login') {
         const defaultLanding = isTechnician ? '/pwa' : '/dashboard';
         return NextResponse.redirect(new URL(defaultLanding, request.url));
       }
@@ -129,7 +149,7 @@ export async function middleware(request: NextRequest) {
 
   // 5. Allow unauthenticated public paths and API routes to pass through
   if (
-    PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/')) ||
+    PUBLIC_PATHS.some((p) => p === '/' ? pathname === '/' : (pathname === p || pathname.startsWith(p + '/'))) ||
     pathname.startsWith('/api/')
   ) {
     return response;

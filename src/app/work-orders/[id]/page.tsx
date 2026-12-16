@@ -199,6 +199,35 @@ export default function WorkOrderWorkspacePage({ params }: { params: Promise<{ i
         </div>
       </div>
 
+      {/* Customer & Contract Banner (Contractor Mode) */}
+      {wo.customer?.name && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-blue-800">
+                Customer Account & Contract
+              </p>
+              <h4 className="text-sm font-bold text-blue-950 mt-0.5">
+                {wo.customer.name} {wo.customer.customerNumber ? `(${wo.customer.customerNumber})` : ''}
+              </h4>
+              {wo.site?.name && (
+                <p className="text-xs text-blue-900 mt-1">Site: <span className="font-semibold">{wo.site.name}</span></p>
+              )}
+            </div>
+            {wo.contract?.contractNumber && (
+              <span className="rounded-md bg-blue-100 px-3 py-1 text-xs font-mono font-bold text-blue-900 border border-blue-300">
+                Contract: {wo.contract.contractNumber}
+              </span>
+            )}
+          </div>
+          {wo.slaPolicy?.name && (
+            <p className="text-xs text-blue-800 mt-2 border-t border-blue-200/60 pt-2">
+              SLA Policy: <span className="font-semibold">{wo.slaPolicy.name}</span>
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="border-b border-slate-200">
         <nav className="-mb-px flex gap-6" aria-label="Work order tabs">

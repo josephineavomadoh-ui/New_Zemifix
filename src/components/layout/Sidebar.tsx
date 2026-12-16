@@ -39,7 +39,20 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-const navigationGroups = [
+interface NavigationItem {
+  name: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  requiredMode?: 'facility' | 'contractor';
+}
+
+interface NavigationGroup {
+  group: string;
+  requiredMode?: 'facility' | 'contractor';
+  items: NavigationItem[];
+}
+
+const navigationGroups: NavigationGroup[] = [
   {
     group: 'Workspace',
     items: [{ name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard }],
@@ -59,12 +72,13 @@ const navigationGroups = [
   },
   {
     group: 'Customers & service',
+    requiredMode: 'contractor',
     items: [
-      { name: 'Customers', href: '/customers', icon: Users2 },
-      { name: 'Contracts', href: '/contracts', icon: Handshake },
-      { name: 'Quotes', href: '/quotes', icon: FileText },
-      { name: 'SLA policies', href: '/sla/policies', icon: ShieldCheck },
-      { name: 'SLA breaches', href: '/sla/breaches', icon: Activity },
+      { name: 'Customers', href: '/customers', icon: Users2, requiredMode: 'contractor' },
+      { name: 'Contracts', href: '/contracts', icon: Handshake, requiredMode: 'contractor' },
+      { name: 'Quotes', href: '/quotes', icon: FileText, requiredMode: 'contractor' },
+      { name: 'SLA policies', href: '/sla/policies', icon: ShieldCheck, requiredMode: 'contractor' },
+      { name: 'SLA breaches', href: '/sla/breaches', icon: Activity, requiredMode: 'contractor' },
     ],
   },
   {
@@ -84,7 +98,7 @@ const navigationGroups = [
       { name: 'Suppliers', href: '/procurement/vendors', icon: HardHat },
       { name: 'Procurement reports', href: '/procurement/reports', icon: BarChart3 },
       { name: 'Finance', href: '/finance', icon: CircleDollarSign },
-      { name: 'Invoices', href: '/finance/invoices', icon: Receipt },
+      { name: 'Invoices', href: '/finance/invoices', icon: Receipt, requiredMode: 'contractor' },
     ],
   },
   {
@@ -107,7 +121,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const pathname = usePathname();
-  const { user, logout } = useAuth();
+  const { user, isFacility, isContractor, logout } = useAuth();
+
+  // Filter navigation groups dynamically based on authenticated operating mode claims
+  const filteredGroups = navigationGroups
+    .map((group) => {
+      if (group.requiredMode === 'contractor' && !isContractor) return null;
+      if (group.requiredMode === 'facility' && !isFacility) return null;
+
+      const filteredItems = group.items.filter((item) => {
+        if (item.requiredMode === 'contractor' && !isContractor) return false;
+        if (item.requiredMode === 'facility' && !isFacility) return false;
+        return true;
+      });
+
+      if (filteredItems.length === 0) return null;
+      return { ...group, items: filteredItems };
+    })
+    .filter((g): g is NavigationGroup => g !== null);
 
   return (
     <>
@@ -152,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-label="Main navigation"
           className="min-h-0 flex-1 space-y-5 overflow-y-auto px-2.5 py-5"
         >
-          {navigationGroups.map((group) => (
+          {filteredGroups.map((group) => (
             <section key={group.group} aria-label={group.group}>
               {!collapsed && (
                 <h2 className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">

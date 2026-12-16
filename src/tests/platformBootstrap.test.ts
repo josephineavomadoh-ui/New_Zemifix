@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { platformBootstrapAdmin } from '@/src/lib/platformBootstrap';
+import { logPlatformAudit } from '@/src/lib/platformAuditService';
 import { hasPlatformPermission, requirePlatformPermission } from '@/src/lib/platformPermissions';
+import { recoverPlatformAdminPassword } from '@/scripts/recover_platform_admin';
 
 describe('ZemiFix Platform Super Administrator Bootstrap & RBAC Tests (Phase S1.6)', () => {
   it('1. Rejects weak or missing credentials during bootstrap', async () => {
@@ -46,5 +48,43 @@ describe('ZemiFix Platform Super Administrator Bootstrap & RBAC Tests (Phase S1.
     // Admin without perms denied
     expect(hasPlatformPermission(adminWithoutPerms, 'tenant', 'read')).toBe(false);
     expect(() => requirePlatformPermission(adminWithoutPerms, 'tenant', 'read')).toThrow();
+  });
+
+  it('3. Supports transaction client participation in logPlatformAudit to prevent uncommitted foreign key errors', async () => {
+    const mockTx = {
+      platformAuditLog: {
+        findFirst: vi.fn().mockResolvedValue({ checksum: 'mock-checksum' }),
+        create: vi.fn().mockResolvedValue({ id: 'mock-audit-id' }),
+      },
+    };
+
+    await logPlatformAudit({
+      platformUserId: 'admin-id-123',
+      action: 'PLATFORM_BOOTSTRAP_SUCCESS',
+      targetResource: 'PlatformUser',
+      outcome: 'SUCCESS',
+      tx: mockTx,
+    });
+
+    expect(mockTx.platformAuditLog.findFirst).toHaveBeenCalled();
+    expect(mockTx.platformAuditLog.create).toHaveBeenCalled();
+  });
+
+  it('4. Rejects recovery with passwords shorter than 12 characters', async () => {
+    const res = await recoverPlatformAdminPassword({
+      email: 'admin@zemifix.local',
+      newPassword: 'short',
+    });
+    expect(res.success).toBe(false);
+    expect(res.message).toContain('Minimum 12 characters required');
+  });
+
+  it('5. Rejects recovery for non-existent administrator emails', async () => {
+    const res = await recoverPlatformAdminPassword({
+      email: 'nonexistent-admin-999@zemifix.local',
+      newPassword: 'ValidPassword2026!',
+    });
+    expect(res.success).toBe(false);
+    expect(res.message).toContain('Account not found');
   });
 });

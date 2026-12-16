@@ -1,10 +1,11 @@
 'use client';
 
-import React, { createContext, useContext, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import React, { createContext, useContext, useState, Suspense } from 'react';
+import { usePathname, useSearchParams, useRouter } from 'next/navigation';
 import { AppSidebar } from './AppSidebar';
 import { AppTopbar } from './AppTopbar';
 import { useAuth } from '@/src/lib/auth-context';
+import { DashboardSubNavProvider, HasSidebarContext } from '@/src/lib/dashboard-subnav-context';
 import {
   Building,
   ChevronDown,
@@ -160,21 +161,22 @@ function BranchSelector() {
 }
 
 /* ------------------------------------------------------------------ */
-/* AppShell                                                              */
+/* AppShellInner (uses useSearchParams wrapped in Suspense)           */
 /* ------------------------------------------------------------------ */
 
 interface AppShellProps {
   children: React.ReactNode;
 }
 
-export function AppShell({ children }: AppShellProps) {
-  const isNested = useContext(AppShellContext);
+function AppShellInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const router = useRouter();
   const { user, logout } = useAuth();
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [sidebarMode, setSidebarMode] = useState<'facility' | 'contractor' | 'combined'>('facility');
+  const [companyModes, setCompanyModes] = useState<{ facility: boolean; contractor: boolean }>({ facility: true, contractor: false });
 
   React.useEffect(() => {
     fetch('/api/organization/company')
@@ -183,16 +185,36 @@ export function AppShell({ children }: AppShellProps) {
         const comp = result?.data;
         if (comp?.modes) {
           const fac = comp.modes.facility ?? true;
-          const con = comp.modes.contractor ?? true;
-          if (fac && con) setSidebarMode('combined');
-          else if (con) setSidebarMode('contractor');
-          else setSidebarMode('facility');
+          const con = comp.modes.contractor ?? false;
+          setCompanyModes({ facility: fac, contractor: con });
         }
       })
       .catch(() => {});
   }, []);
 
-  if (isNested) return <>{children}</>;
+  // Primary operating mode resolution: use user session operatingMode first if available,
+  // falling back to companyModes from API fetch.
+  const userMode = user?.operatingMode;
+  const effectiveFacility = userMode ? userMode.facility : companyModes.facility;
+  const effectiveContractor = userMode ? userMode.contractor : companyModes.contractor;
+
+  const isCombinedCompany = effectiveFacility && effectiveContractor;
+  const sidebarMode: 'facility' | 'contractor' | 'combined' = isCombinedCompany
+    ? 'combined'
+    : effectiveContractor
+    ? 'contractor'
+    : 'facility';
+
+  const modeParam = searchParams?.get('mode');
+  const activeSubMode: 'facility' | 'contractor' = isCombinedCompany
+    ? (modeParam === 'contractor' ? 'contractor' : 'facility')
+    : (effectiveContractor ? 'contractor' : 'facility');
+
+  const handleToggleSubMode = (newSubMode: 'facility' | 'contractor') => {
+    const params = new URLSearchParams(window.location.search);
+    params.set('mode', newSubMode);
+    router.push(`${window.location.pathname}?${params.toString()}`);
+  };
 
   const sidebarUser = {
     name: user?.name ?? 'Staff account',
@@ -207,44 +229,63 @@ export function AppShell({ children }: AppShellProps) {
   const title = getPageTitle(pathname);
 
   return (
-    <AppShellContext.Provider value={true}>
-      <div className="min-h-screen bg-[#F8FAFC]">
-        {/* Sidebar */}
-        <AppSidebar
-          currentPath={pathname}
-          user={user ?? sidebarUser}
+    <div className="min-h-screen bg-[#F8FAFC]">
+      {/* Sidebar */}
+      <AppSidebar
+        currentPath={pathname}
+        user={user ?? sidebarUser}
+        onLogout={() => void logout()}
+        mode={sidebarMode}
+        activeSubMode={activeSubMode}
+        collapsed={collapsed}
+        onToggleCollapse={() => setCollapsed((v) => !v)}
+        mobileOpen={mobileOpen}
+        onCloseMobile={() => setMobileOpen(false)}
+      />
+
+      {/* Main column */}
+      <div
+        className={`flex min-h-screen flex-col transition-[padding-left] duration-200 ${
+          collapsed ? 'lg:pl-16' : 'lg:pl-[260px]'
+        }`}
+      >
+        {/* Topbar */}
+        <AppTopbar
+          title={title}
+          user={topbarUser}
+          onMenuToggle={() => setMobileOpen(true)}
           onLogout={() => void logout()}
-          mode={sidebarMode}
-          collapsed={collapsed}
-          onToggleCollapse={() => setCollapsed((v) => !v)}
-          mobileOpen={mobileOpen}
-          onCloseMobile={() => setMobileOpen(false)}
+          notificationCount={0}
+          branchSelector={<BranchSelector />}
+          sidebarMode={sidebarMode}
+          activeSubMode={activeSubMode}
+          onToggleSubMode={handleToggleSubMode}
         />
 
-        {/* Main column */}
-        <div
-          className={`flex min-h-screen flex-col transition-[padding-left] duration-200 ${
-            collapsed ? 'lg:pl-16' : 'lg:pl-60'
-          }`}
-        >
-          {/* Topbar */}
-          <AppTopbar
-            title={title}
-            user={topbarUser}
-            onMenuToggle={() => setMobileOpen(true)}
-            onLogout={() => void logout()}
-            notificationCount={0}
-            branchSelector={<BranchSelector />}
-          />
-
-          {/* Page content */}
-          <main className="flex-1 p-4 md:p-6 lg:p-8">
-            <div className="mx-auto max-w-[1440px]">
-              {children}
-            </div>
-          </main>
-        </div>
+        {/* Page content */}
+        <main className="flex-1 p-4 md:p-6 lg:p-8">
+          <div className="mx-auto max-w-[1440px]">
+            {children}
+          </div>
+        </main>
       </div>
+    </div>
+  );
+}
+
+export function AppShell({ children }: AppShellProps) {
+  const isNested = useContext(AppShellContext);
+  if (isNested) return <>{children}</>;
+
+  return (
+    <AppShellContext.Provider value={true}>
+      <HasSidebarContext.Provider value={true}>
+        <DashboardSubNavProvider>
+          <Suspense fallback={null}>
+            <AppShellInner>{children}</AppShellInner>
+          </Suspense>
+        </DashboardSubNavProvider>
+      </HasSidebarContext.Provider>
     </AppShellContext.Provider>
   );
 }

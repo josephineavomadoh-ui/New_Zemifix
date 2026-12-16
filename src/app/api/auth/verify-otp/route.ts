@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { PrismaClient as TenantPrismaClient } from '@prisma/client';
 import {
   verifyPreAuthToken,
   createSessionToken,
@@ -7,7 +8,7 @@ import {
   PREAUTH_COOKIE_NAME,
 } from '@/src/lib/auth';
 import { verifyOtpChallenge, updateLastLoginAt } from '@/src/lib/services/otpService';
-import { withSecurityContext } from '@/src/lib/services/securityContextService';
+import { prisma } from '@/src/lib/prisma';
 import { handleApiError, DatabaseUnavailableError } from '@/src/lib/db-errors';
 import { isDevLike } from '@/src/lib/env';
 
@@ -45,37 +46,39 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Atomically verify OTP code
-    const { outcome, user } = await withSecurityContext(
-      {
-        userId: preAuthPayload.userId,
-        accessScope: 'Own',
-        realm: 'STAFF',
-      },
-      async (tx) => {
-        const outcome = await verifyOtpChallenge(
-          preAuthPayload.otpRecordId,
-          code.trim(),
-          tx
-        );
+    // Resolve target tenant Prisma client if multi-tenant database is present
+    const rawAdminUrl = process.env.PROVISIONER_DATABASE_URL || 'postgresql://postgres:javvy@localhost:5432/postgres';
+    const adminUrlObj = new URL(rawAdminUrl);
+    if (preAuthPayload.dbName) {
+      adminUrlObj.pathname = `/${preAuthPayload.dbName}`;
+      adminUrlObj.search = '?schema=public';
+    }
+    const tenantDbUrl = preAuthPayload.dbName ? adminUrlObj.toString() : undefined;
+    const tenantPrismaClient = tenantDbUrl
+      ? new TenantPrismaClient({ datasources: { db: { url: tenantDbUrl } } })
+      : undefined;
 
-        if (outcome.status !== 'valid') {
-          return { outcome, user: null };
-        }
+    const activePrisma: any = tenantPrismaClient || prisma;
 
-        await updateLastLoginAt(preAuthPayload.userId, tx);
-        const user = await tx.user.findUnique({
-          where: { id: preAuthPayload.userId },
-          include: {
-            role: true,
-            branch: true,
-            department: true,
-          },
-        });
-
-        return { outcome, user };
-      }
+    // 2. Atomically verify OTP code against resolved database
+    const outcome = await verifyOtpChallenge(
+      preAuthPayload.otpRecordId,
+      code.trim(),
+      activePrisma
     );
+
+    let user: any = null;
+    if (outcome.status === 'valid') {
+      await updateLastLoginAt(preAuthPayload.userId, activePrisma);
+      user = await activePrisma.user.findUnique({
+        where: { id: preAuthPayload.userId },
+        include: {
+          role: true,
+          branch: true,
+          department: true,
+        },
+      });
+    }
 
     if (outcome.status === 'valid') {
       if (!user || user.deletedAt !== null || !user.isActive) {
@@ -88,7 +91,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // 5. Create full authenticated session token
+      // 5. Create full authenticated session token with tenant claims
       const sessionToken = await createSessionToken({
         userId: user.id,
         email: user.email,
@@ -96,6 +99,9 @@ export async function POST(req: NextRequest) {
         branchId: user.branchId,
         departmentId: user.departmentId ?? null,
         accessScope: user.accessScope,
+        tenantId: preAuthPayload.tenantId,
+        tenantSlug: preAuthPayload.tenantSlug,
+        dbName: preAuthPayload.dbName,
       });
 
       // Safe user object (omits passwordHash and OTP hashes)

@@ -4,6 +4,7 @@ import { AuthenticatedUser } from '../auth';
 import { getScopedWorkOrderFilter } from './workOrderService';
 import { getScopedAssetFilter } from './assetService';
 import { getCompany } from './organizationService';
+import { resolveTenantPrismaClient } from '../tenantClientFactory';
 
 export interface LiveDashboardMetrics {
   organization: {
@@ -58,6 +59,11 @@ export interface LiveDashboardMetrics {
     internalRechargesCount: number;
     totalInternalRechargeAmount: number;
   };
+  contractor?: {
+    activeCustomers: number;
+    pendingQuotes: number;
+    overdueReceivables: number;
+  };
   recentWorkOrders: Array<{
     id: string;
     workOrderNumber: string;
@@ -79,20 +85,51 @@ const readinessBaseline = {
 export type DashboardStatistics = LiveDashboardMetrics;
 
 export async function getDashboardMetrics(user?: AuthenticatedUser): Promise<LiveDashboardMetrics> {
-  const compRes = await getCompany();
-  const comp = compRes.data;
+  const userObj = user as any;
+  let targetClient: any = prisma;
+
+  if (userObj?.dbName && userObj?.tenantId) {
+    const tenantClient = await resolveTenantPrismaClient({
+      tenantId: userObj.tenantId,
+      tenantSlug: userObj.tenantSlug,
+      dbName: userObj.dbName,
+    });
+    if (!tenantClient) {
+      throw new Error('FORBIDDEN: Tenant database is inaccessible or deactivated.');
+    }
+    targetClient = tenantClient;
+  }
+
+  const compRecord = await targetClient.company.findFirst();
+  const companyName = compRecord?.name ?? (userObj?.tenantSlug ? userObj.tenantSlug.toUpperCase() : 'ZemiFix CMMS');
+  const baseCurrency = compRecord?.baseCurrency ?? 'GHS';
+
+  const { resolveCompanyOperatingMode } = await import('../operatingMode');
+  const modeObj = resolveCompanyOperatingMode(compRecord?.modes);
 
   const now = new Date();
-  const woScopeWhere = user ? await getScopedWorkOrderFilter(user) : { deletedAt: null };
-  const assetScopeWhere = user ? await getScopedAssetFilter(user) : { deletedAt: null };
+  let woScopeWhere: any = user ? await getScopedWorkOrderFilter(user, targetClient) : { deletedAt: null };
+  let assetScopeWhere: any = user ? await getScopedAssetFilter(user, targetClient) : { deletedAt: null };
 
-  // Parallel batch execution across all dashboard metric domains
+  // Database-level mode isolation filters
+  if (!modeObj.contractor) {
+    // Facility Mode: scope queries strictly to internal facility work orders and company-owned assets
+    woScopeWhere = { ...woScopeWhere, customerId: null };
+    assetScopeWhere = { ...assetScopeWhere, ownershipType: 'COMPANY_OWNED', ownerCustomerId: null, siteId: null };
+  } else if (!modeObj.facility) {
+    // Contractor Mode: scope queries strictly to customer work orders and customer assets
+    woScopeWhere = { ...woScopeWhere, customerId: { not: null } };
+    assetScopeWhere = { ...assetScopeWhere, OR: [{ ownershipType: { not: 'COMPANY_OWNED' } }, { ownerCustomerId: { not: null } }, { siteId: { not: null } }] };
+  }
+
+  // Parallel batch execution across all dashboard metric domains against targetClient
   const [
     woCounts,
     pendingRequests,
     overdueWos,
     assetStatusCounts,
     downtimeLogSums,
+    activeDowntimeLogs,
     parts,
     stocks,
     pendingReqs,
@@ -101,42 +138,58 @@ export async function getDashboardMetrics(user?: AuthenticatedUser): Promise<Liv
     activeContracts,
     slaBreaches,
     invoiceAgg,
+    receivablesAgg,
     rechargesAgg,
     rechargesCount,
+    activeCustomersCount,
+    pendingQuotesCount,
+    overdueReceivablesAgg,
     recentWos,
     branches,
     departments,
     totalStaff,
   ] = await Promise.all([
     // Work order domain
-    prisma.workOrder.groupBy({ by: ['status'], where: woScopeWhere, _count: { _all: true } }),
-    prisma.workRequest.count({ where: { status: 'SUBMITTED' } }),
-    prisma.workOrder.count({ where: { ...woScopeWhere, status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD'] }, plannedEnd: { lt: now } } }),
+    targetClient.workOrder.groupBy({ by: ['status'], where: woScopeWhere, _count: { _all: true } }),
+    targetClient.workRequest.count({ where: { status: 'SUBMITTED' } }),
+    targetClient.workOrder.count({ where: { ...woScopeWhere, status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD'] }, plannedEnd: { lt: now } } }),
 
     // Asset domain
-    prisma.asset.groupBy({ by: ['status'], where: assetScopeWhere, _count: { _all: true } }),
-    prisma.assetDowntimeLog.aggregate({ where: { asset: assetScopeWhere, endedAt: { not: null } }, _sum: { durationMinutes: true } }),
+    targetClient.asset.groupBy({ by: ['status'], where: assetScopeWhere, _count: { _all: true } }),
+    targetClient.assetDowntimeLog.aggregate({ where: { asset: assetScopeWhere, endedAt: { not: null } }, _sum: { durationMinutes: true } }),
+    targetClient.assetDowntimeLog.findMany({ where: { asset: assetScopeWhere, endedAt: null }, select: { startedAt: true } }),
 
     // Inventory domain
-    prisma.part.findMany({ where: { deletedAt: null, isActive: true }, select: { id: true, reorderLevel: true, stocks: { select: { quantityOnHand: true } } } }),
-    prisma.stock.findMany({ select: { totalValue: true } }),
+    targetClient.part.findMany({ where: { deletedAt: null, isActive: true }, select: { id: true, reorderLevel: true, stocks: { select: { quantityOnHand: true } } } }),
+    targetClient.stock.findMany({ select: { totalValue: true } }),
 
     // Procurement domain
-    prisma.purchaseRequisition.count({ where: { status: { in: ['SUBMITTED', 'PENDING_APPROVAL'] }, deletedAt: null } }),
-    prisma.purchaseOrder.count({ where: { status: { in: ['ISSUED', 'PARTIALLY_RECEIVED'] }, deletedAt: null } }),
-    prisma.purchaseOrder.aggregate({ where: { status: { in: ['ISSUED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED'] }, deletedAt: null }, _sum: { totalAmount: true } }),
+    targetClient.purchaseRequisition.count({ where: { status: { in: ['SUBMITTED', 'PENDING_APPROVAL'] }, deletedAt: null } }),
+    targetClient.purchaseOrder.count({ where: { status: { in: ['ISSUED', 'PARTIALLY_RECEIVED'] }, deletedAt: null } }),
+    targetClient.purchaseOrder.aggregate({ where: { status: { in: ['ISSUED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED'] }, deletedAt: null }, _sum: { totalAmount: true } }),
 
     // SLA & Contracts domain
-    prisma.customerContract.count({ where: { status: 'ACTIVE', deletedAt: null } }),
-    prisma.slaBreachLog.count(),
+    targetClient.customerContract.count({ where: { status: 'ACTIVE', deletedAt: null } }),
+    targetClient.slaBreachLog.count(),
 
-    // Finance domain
-    prisma.invoice.aggregate({ where: { status: { not: 'DRAFT' }, deletedAt: null }, _sum: { totalAmount: true, paidAmount: true, balanceDue: true } }),
-    prisma.internalRecharge.aggregate({ _sum: { amount: true } }),
-    prisma.internalRecharge.count(),
+    // Finance domain — Commercial Invoices (Excluding DRAFT and CANCELLED)
+    targetClient.invoice.aggregate({ where: { status: { notIn: ['DRAFT', 'CANCELLED'] }, deletedAt: null }, _sum: { totalAmount: true, paidAmount: true } }),
+    targetClient.invoice.aggregate({ where: { status: { in: ['SENT', 'PARTIALLY_PAID', 'OVERDUE'] }, deletedAt: null }, _sum: { balanceDue: true } }),
+    targetClient.internalRecharge.aggregate({ _sum: { amount: true } }),
+    targetClient.internalRecharge.count(),
+
+    // Contractor extra queries
+    modeObj.contractor ? targetClient.customer.count({ where: { isActive: true, deletedAt: null } }) : Promise.resolve(0),
+    modeObj.contractor ? targetClient.quote.count({ where: { status: 'SENT', deletedAt: null } }) : Promise.resolve(0),
+    modeObj.contractor
+      ? targetClient.invoice.aggregate({
+          where: { deletedAt: null, status: { in: ['SENT', 'PARTIALLY_PAID', 'OVERDUE'] }, dueDate: { lt: now } },
+          _sum: { balanceDue: true },
+        })
+      : Promise.resolve(null),
 
     // Recent work orders
-    prisma.workOrder.findMany({
+    targetClient.workOrder.findMany({
       where: woScopeWhere,
       take: 6,
       orderBy: { createdAt: 'desc' },
@@ -153,9 +206,9 @@ export async function getDashboardMetrics(user?: AuthenticatedUser): Promise<Liv
     }),
 
     // Organization lists
-    prisma.branch.findMany({ where: { isActive: true, deletedAt: null }, select: { id: true, name: true, code: true, type: true } }),
-    prisma.department.findMany({ where: { isActive: true, deletedAt: null }, select: { id: true, name: true, code: true } }),
-    prisma.user.count({ where: { isActive: true, deletedAt: null } }),
+    targetClient.branch.findMany({ where: { isActive: true, deletedAt: null }, select: { id: true, name: true, code: true, type: true } }),
+    targetClient.department.findMany({ where: { isActive: true, deletedAt: null }, select: { id: true, name: true, code: true } }),
+    targetClient.user.count({ where: { isActive: true, deletedAt: null } }),
   ]);
 
   // Compute work order totals
@@ -199,10 +252,37 @@ export async function getDashboardMetrics(user?: AuthenticatedUser): Promise<Liv
     }
   });
 
+  // Calculate cumulative equipment downtime including completed and active ongoing events
+  let activeDowntimeMinutes = 0;
+  if (Array.isArray(activeDowntimeLogs)) {
+    activeDowntimeLogs.forEach((log) => {
+      if (log.startedAt) {
+        const elapsed = Math.max(0, Math.floor((now.getTime() - new Date(log.startedAt).getTime()) / (1000 * 60)));
+        activeDowntimeMinutes += elapsed;
+      }
+    });
+  }
+  const totalDowntimeCombined = (downtimeLogSums._sum.durationMinutes ?? 0) + activeDowntimeMinutes;
+
+  const operatingMode = user?.operatingMode ?? modeObj;
+  const isFacility = operatingMode.facility === true;
+  const isContractor = operatingMode.contractor === true;
+
+  // Apply server-side operating mode domain filtering to response metrics payload
+  const filteredActiveContracts = isContractor ? activeContracts : 0;
+  const filteredSlaBreaches = isContractor ? slaBreaches : 0;
+  const filteredTotalInvoiced = isContractor ? parseFloat(invoiceAgg._sum.totalAmount?.toString() ?? '0') : 0;
+  const filteredPaidAmount = isContractor ? parseFloat(invoiceAgg._sum.paidAmount?.toString() ?? '0') : 0;
+  const filteredOutstanding = isContractor ? parseFloat(receivablesAgg._sum.balanceDue?.toString() ?? '0') : 0;
+
+  const filteredDowntimeMinutes = isFacility ? totalDowntimeCombined : 0;
+  const filteredRechargesCount = isFacility ? rechargesCount : 0;
+  const filteredRechargesAmount = isFacility ? parseFloat(rechargesAgg._sum.amount?.toString() ?? '0') : 0;
+
   return {
     organization: {
-      companyName: comp.name,
-      baseCurrency: comp.baseCurrency,
+      companyName,
+      baseCurrency,
       accessScope: user?.accessScope ?? 'Company',
       totalBranches: branches.length,
       totalDepartments: departments.length,
@@ -229,7 +309,7 @@ export async function getDashboardMetrics(user?: AuthenticatedUser): Promise<Liv
       down: downAssets,
       inMaintenance: inMaintAssets,
       availabilityPercentage,
-      totalDowntimeMinutes: downtimeLogSums._sum.durationMinutes ?? 0,
+      totalDowntimeMinutes: filteredDowntimeMinutes,
     },
     inventory: {
       totalPartCount: parts.length,
@@ -242,16 +322,21 @@ export async function getDashboardMetrics(user?: AuthenticatedUser): Promise<Liv
       totalProcurementSpend: parseFloat(spendAggregate._sum.totalAmount?.toString() ?? '0'),
     },
     slaAndContracts: {
-      activeContracts,
-      slaBreachCount: slaBreaches,
+      activeContracts: filteredActiveContracts,
+      slaBreachCount: filteredSlaBreaches,
     },
     finance: {
-      totalInvoicedAmount: parseFloat(invoiceAgg._sum.totalAmount?.toString() ?? '0'),
-      paidAmount: parseFloat(invoiceAgg._sum.paidAmount?.toString() ?? '0'),
-      outstandingReceivables: parseFloat(invoiceAgg._sum.balanceDue?.toString() ?? '0'),
-      internalRechargesCount: rechargesCount,
-      totalInternalRechargeAmount: parseFloat(rechargesAgg._sum.amount?.toString() ?? '0'),
+      totalInvoicedAmount: filteredTotalInvoiced,
+      paidAmount: filteredPaidAmount,
+      outstandingReceivables: filteredOutstanding,
+      internalRechargesCount: filteredRechargesCount,
+      totalInternalRechargeAmount: filteredRechargesAmount,
     },
+    contractor: isContractor ? {
+      activeCustomers: activeCustomersCount,
+      pendingQuotes: pendingQuotesCount,
+      overdueReceivables: parseFloat(overdueReceivablesAgg?._sum?.balanceDue?.toString() ?? '0'),
+    } : undefined,
     recentWorkOrders: recentWos.map((w) => ({
       id: w.id,
       workOrderNumber: w.workOrderNumber,

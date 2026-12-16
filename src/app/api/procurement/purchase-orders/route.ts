@@ -1,9 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { withApiSecurity } from '@/src/lib/authWrapper';
 import { createPurchaseOrder, getPurchaseOrders } from '@/src/lib/services/procurementService';
 
 export const GET = withApiSecurity(
-  { realm: 'STAFF', resource: 'procurement', action: 'read' },
+  { realm: 'STAFF', resource: 'procurement', action: 'read', requiredMode: 'facility' },
   async (req, { user, tx }) => {
     if (!user) return NextResponse.json({ error: 'UNAUTHORIZED: Active staff session required' }, { status: 401 });
 
@@ -18,7 +18,7 @@ export const GET = withApiSecurity(
 );
 
 export const POST = withApiSecurity(
-  { realm: 'STAFF', resource: 'procurement', action: 'create' },
+  { realm: 'STAFF', resource: 'procurement', action: 'create', requiredMode: 'facility' },
   async (req, { user, tx }) => {
     if (!user) return NextResponse.json({ error: 'UNAUTHORIZED: Active staff session required' }, { status: 401 });
 

@@ -1,5 +1,13 @@
-import { redirect } from 'next/navigation';
+'use client';
+
+import React from 'react';
+import { Shell } from '@/src/components/layout/Shell';
+import { FinanceDashboardApp } from '@/src/components/finance-dashboard';
 
 export default function FinancePage() {
-  redirect('/finance/invoices');
+  return (
+    <Shell>
+      <FinanceDashboardApp mode="zemifix_live" initialWorkspace="overview" />
+    </Shell>
+  );
 }

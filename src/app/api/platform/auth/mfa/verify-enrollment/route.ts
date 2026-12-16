@@ -25,6 +25,15 @@ export async function POST(req: NextRequest) {
     }
 
     const secret = getPendingEnrollmentSecret(adminInfo.adminId);
+    const challengePresent = Boolean(secret);
+    const serverEpoch = Math.floor(Date.now() / 1000);
+    const serverCounter = Math.floor(serverEpoch / 30);
+
+    // Safe, non-sensitive diagnostic logging (reports no secrets, OTPs, or tokens)
+    console.log(
+      `[MFA Verify Diagnostic] challengePresent: ${challengePresent}, adminIdShort: ${adminInfo.adminId.slice(0, 8)}, serverEpoch: ${serverEpoch}, serverCounter: ${serverCounter}`
+    );
+
     if (!secret) {
       return NextResponse.json({ error: 'MFA enrollment session expired or not initiated. Please restart enrollment.' }, { status: 400 });
     }

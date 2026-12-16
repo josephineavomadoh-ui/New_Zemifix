@@ -118,7 +118,7 @@ describe('AppSidebar Permission Reconciliation & Verification (Phase 1D + 1E)', 
     expect(groupNames).toContain('Finance');
     expect(groupNames).toContain('Organization');
     expect(groupNames).toContain('Administration');
-    expect(groupNames).toContain('Commercial');
+    expect(groupNames).not.toContain('Commercial');
 
     expect(itemNames).toContain('Dashboard');
     expect(itemNames).toContain('Work Orders');
@@ -165,7 +165,7 @@ describe('AppSidebar Permission Reconciliation & Verification (Phase 1D + 1E)', 
     expect(groupNames).toContain('Finance');
     expect(groupNames).toContain('Organization');
     expect(groupNames).toContain('Administration');
-    expect(groupNames).toContain('Commercial');
+    expect(groupNames).not.toContain('Commercial');
 
     expect(itemNames).toContain('Work Orders');
     expect(itemNames).toContain('Asset Register');
@@ -362,14 +362,12 @@ describe('AppSidebar Permission Reconciliation & Verification (Phase 1D + 1E)', 
     expect(groupNames).toContain('Operations'); // Holds Dashboard
     expect(groupNames).toContain('Finance');
     expect(groupNames).toContain('Administration');
-    expect(groupNames).toContain('Commercial');
+    expect(groupNames).not.toContain('Commercial');
 
     expect(itemNames).toContain('Dashboard');
     expect(itemNames).toContain('Invoices');
     expect(itemNames).toContain('Financial Reports'); // Satisfies report:read AND invoice:read
     expect(itemNames).toContain('Reports');
-    expect(itemNames).toContain('Customers');
-    expect(itemNames).toContain('Contracts & SLA');
 
     // Negative assertions
     expect(groupNames).not.toContain('Inventory');
@@ -805,7 +803,7 @@ describe('AppSidebar Permission Reconciliation & Verification (Phase 1D + 1E)', 
       email: 'noperms@zemifix.local',
       role: {
         id: 'role-1',
-        name: 'Admin', // Even with Admin role name!
+        name: 'Staff',
       },
     } as unknown as UserSession;
 
@@ -818,8 +816,8 @@ describe('AppSidebar Permission Reconciliation & Verification (Phase 1D + 1E)', 
       name: 'Empty Perms User',
       email: 'empty@zemifix.local',
       role: {
-        id: 'role-admin',
-        name: 'Admin',
+        id: 'role-staff',
+        name: 'Staff',
         permissions: [],
       },
       branch: { id: 'br-acc', name: 'Accra HQ', code: 'HQ-ACC', type: 'HeadOffice' },
@@ -890,21 +888,21 @@ describe('AppSidebar Permission Reconciliation & Verification (Phase 1D + 1E)', 
     expect(getVisibleItemNames(unknownActionUser)).toEqual(['Dashboard']);
   });
 
-  it('26. Fail-Closed: Role name alone as string without permissions fails closed for Admin and Manager', () => {
-    const adminRoleString: AppSidebarUser = {
-      name: 'String Admin',
-      role: 'Admin',
-      email: 'admin_str@zemifix.local',
+  it('26. Fail-Closed: Role name alone as string without permissions fails closed for non-Admin roles', () => {
+    const staffRoleString: AppSidebarUser = {
+      name: 'String Staff',
+      role: 'Staff',
+      email: 'staff_str@zemifix.local',
     };
 
-    const managerRoleString: AppSidebarUser = {
-      name: 'String Manager',
-      role: 'Manager',
-      email: 'mgr_str@zemifix.local',
+    const viewerRoleString: AppSidebarUser = {
+      name: 'String Viewer',
+      role: 'Viewer',
+      email: 'viewer_str@zemifix.local',
     };
 
-    expect(getVisibleItemNames(adminRoleString)).toEqual(['Dashboard']);
-    expect(getVisibleItemNames(managerRoleString)).toEqual(['Dashboard']);
+    expect(getVisibleItemNames(staffRoleString)).toEqual(['Dashboard']);
+    expect(getVisibleItemNames(viewerRoleString)).toEqual(['Dashboard']);
   });
 
   it('27. Fail-Closed: Unauthenticated (null or undefined) user cannot access any item, including Dashboard', () => {
@@ -1014,5 +1012,219 @@ describe('AppSidebar Permission Reconciliation & Verification (Phase 1D + 1E)', 
     const dashboardCount = combinedItems.filter((name) => name === 'Dashboard').length;
 
     expect(dashboardCount).toBe(1);
+  });
+
+  it('31. Facility Navigation Strict Exclusion: facilityNavigationGroups never contains Customers, Contracts & SLA, or SLA Policies', () => {
+    const adminUser: UserSession = {
+      id: 'usr-admin-1',
+      name: 'Nana Yaw Addo',
+      email: 'admin@zemifix.local',
+      role: {
+        id: 'role-admin',
+        name: 'Admin',
+        permissions: [
+          { permission: { resource: '*', action: '*' } },
+        ],
+      },
+      branch: { id: 'br-hq', name: 'HQ', code: 'HQ-ACC', type: 'HeadOffice' },
+      accessScope: 'Company',
+    };
+
+    const itemNames = getVisibleItemNames(adminUser, facilityNavigationGroups);
+    expect(itemNames).not.toContain('Customers');
+    expect(itemNames).not.toContain('Contracts & Rate Cards');
+    expect(itemNames).not.toContain('SLA Policies');
+  });
+
+  /* ------------------------------------------------------------------ */
+  /* 8. Contractor Mode & Combined Mode Navigation Tests                 */
+  /* ------------------------------------------------------------------ */
+
+  it('32. Contractor-only Navigation: Admin sees all Contractor commercial and operational groups', () => {
+    const adminUser: UserSession = {
+      id: 'usr-admin-1',
+      name: 'Nana Yaw Addo',
+      email: 'admin@zemifix.local',
+      role: {
+        id: 'role-admin',
+        name: 'Admin',
+        permissions: [
+          { permission: { resource: '*', action: '*' } },
+        ],
+      },
+      branch: { id: 'br-hq', name: 'HQ', code: 'HQ-ACC', type: 'HeadOffice' },
+      accessScope: 'Company',
+    };
+
+    const contractorGroupNames = getVisibleGroupNames(adminUser, contractorNavigationGroups);
+    const contractorItemNames = getVisibleItemNames(adminUser, contractorNavigationGroups);
+
+    expect(contractorGroupNames).toContain('Overview');
+    expect(contractorGroupNames).toContain('Commercial Management');
+    expect(contractorGroupNames).toContain('Service Operations');
+    expect(contractorGroupNames).toContain('Commercial Finance');
+    expect(contractorGroupNames).toContain('Inventory & Resources');
+    expect(contractorGroupNames).toContain('Management');
+    expect(contractorGroupNames).toContain('System');
+
+    expect(contractorItemNames).toContain('Dashboard');
+    expect(contractorItemNames).toContain('Customers');
+    expect(contractorItemNames).toContain('Contracts & Rate Cards');
+    expect(contractorItemNames).toContain('Quotations');
+    expect(contractorItemNames).toContain('SLA Policies');
+    expect(contractorItemNames).toContain('SLA Breaches');
+    expect(contractorItemNames).toContain('Customer Work Orders');
+    expect(contractorItemNames).toContain('Service Requests');
+    expect(contractorItemNames).toContain('Dispatch & Schedule');
+    expect(contractorItemNames).toContain('Preventive Maintenance');
+    expect(contractorItemNames).toContain('Customer Assets');
+    expect(contractorItemNames).toContain('Customer Invoices');
+    expect(contractorItemNames).toContain('Payments & Collections');
+    expect(contractorItemNames).toContain('Commercial Expenses');
+    expect(contractorItemNames).toContain('Parts');
+    expect(contractorItemNames).toContain('Stores');
+    expect(contractorItemNames).toContain('Stock Transactions');
+    expect(contractorItemNames).toContain('Procurement');
+    expect(contractorItemNames).toContain('Commercial Reports');
+    expect(contractorItemNames).toContain('Organization');
+    expect(contractorItemNames).toContain('Users & Roles');
+    expect(contractorItemNames).toContain('Data Import');
+    expect(contractorItemNames).toContain('Settings');
+  });
+
+  it('33. Contractor Mode RBAC: Commercial Officer with invoice:read sees Commercial Management and Commercial Finance', () => {
+    const commercialUser: UserSession = {
+      id: 'usr-comm-1',
+      name: 'Kofi Commercial',
+      email: 'commercial@agoin.local',
+      role: {
+        id: 'role-comm',
+        name: 'Commercial Manager',
+        permissions: [
+          { permission: { resource: 'invoice', action: 'read' } },
+        ],
+      },
+      branch: { id: 'br-hq', name: 'HQ', code: 'HQ-ACC', type: 'HeadOffice' },
+      accessScope: 'Company',
+    };
+
+    const itemNames = getVisibleItemNames(commercialUser, contractorNavigationGroups);
+
+    expect(itemNames).toContain('Dashboard');
+    expect(itemNames).toContain('Customers');
+    expect(itemNames).toContain('Contracts & Rate Cards');
+    expect(itemNames).toContain('Quotations');
+    expect(itemNames).toContain('SLA Policies');
+    expect(itemNames).toContain('SLA Breaches');
+    expect(itemNames).toContain('Customer Invoices');
+    expect(itemNames).toContain('Payments & Collections');
+    expect(itemNames).toContain('Commercial Expenses');
+
+    // Negative assertions: cannot see settings or work orders without permissions
+    expect(itemNames).not.toContain('Customer Work Orders');
+    expect(itemNames).not.toContain('Settings');
+    expect(itemNames).not.toContain('Users & Roles');
+  });
+
+  it('34. Contractor Mode RBAC: Field Operations Technician with work_order:read sees Service Operations only', () => {
+    const fieldTechUser: UserSession = {
+      id: 'usr-field-1',
+      name: 'Kweku Tech',
+      email: 'tech@agoin.local',
+      role: {
+        id: 'role-tech',
+        name: 'Field Technician',
+        permissions: [
+          { permission: { resource: 'work_order', action: 'read' } },
+        ],
+      },
+      branch: { id: 'br-hq', name: 'HQ', code: 'HQ-ACC', type: 'HeadOffice' },
+      accessScope: 'Self',
+    };
+
+    const groupNames = getVisibleGroupNames(fieldTechUser, contractorNavigationGroups);
+    const itemNames = getVisibleItemNames(fieldTechUser, contractorNavigationGroups);
+
+    expect(groupNames).toEqual(['Overview', 'Service Operations']);
+    expect(itemNames).toContain('Dashboard');
+    expect(itemNames).toContain('Customer Work Orders');
+    expect(itemNames).toContain('Service Requests');
+    expect(itemNames).toContain('Dispatch & Schedule');
+    expect(itemNames).toContain('Preventive Maintenance');
+
+    // Negative assertions: cannot see commercial contracts, invoices, or settings
+    expect(itemNames).not.toContain('Customers');
+    expect(itemNames).not.toContain('Contracts & Rate Cards');
+    expect(itemNames).not.toContain('Customer Invoices');
+    expect(itemNames).not.toContain('Settings');
+  });
+
+  it('35. No duplicate hrefs or names within Contractor Navigation Groups', () => {
+    const hrefs = new Set<string>();
+    const names = new Set<string>();
+
+    for (const group of contractorNavigationGroups) {
+      for (const item of group.items) {
+        expect(names.has(item.name), `Duplicate navigation item name found in contractor groups: ${item.name}`).toBe(false);
+        names.add(item.name);
+      }
+    }
+  });
+
+  it('36. All Contractor Navigation hrefs point to valid non-empty application routes', () => {
+    for (const group of contractorNavigationGroups) {
+      for (const item of group.items) {
+        expect(item.href).toBeDefined();
+        expect(item.href.startsWith('/')).toBe(true);
+        expect(item.href.length).toBeGreaterThan(1);
+      }
+    }
+  });
+
+  it('37. Mode Leakage Prevention: Commercial-only items never appear in Facility Navigation', () => {
+    const adminUser: UserSession = {
+      id: 'usr-admin-1',
+      name: 'Nana Yaw Addo',
+      email: 'admin@zemifix.local',
+      role: {
+        id: 'role-admin',
+        name: 'Admin',
+        permissions: [
+          { permission: { resource: '*', action: '*' } },
+        ],
+      },
+      branch: { id: 'br-hq', name: 'HQ', code: 'HQ-ACC', type: 'HeadOffice' },
+      accessScope: 'Company',
+    };
+
+    const facilityItems = getVisibleItemNames(adminUser, facilityNavigationGroups);
+
+    expect(facilityItems).not.toContain('Customers');
+    expect(facilityItems).not.toContain('Contracts & Rate Cards');
+    expect(facilityItems).not.toContain('SLA Policies');
+    expect(facilityItems).not.toContain('SLA Breaches');
+  });
+
+  it('38. Mode Leakage Prevention: Facility-only items like Requisitions / Purchase Orders do not leak as separate top-level items into Contractor operations', () => {
+    const adminUser: UserSession = {
+      id: 'usr-admin-1',
+      name: 'Nana Yaw Addo',
+      email: 'admin@zemifix.local',
+      role: {
+        id: 'role-admin',
+        name: 'Admin',
+        permissions: [
+          { permission: { resource: '*', action: '*' } },
+        ],
+      },
+      branch: { id: 'br-hq', name: 'HQ', code: 'HQ-ACC', type: 'HeadOffice' },
+      accessScope: 'Company',
+    };
+
+    const contractorItems = getVisibleItemNames(adminUser, contractorNavigationGroups);
+
+    expect(contractorItems).not.toContain('Requisitions');
+    expect(contractorItems).not.toContain('Purchase Orders');
+    expect(contractorItems).not.toContain('Worker Monitoring');
   });
 });

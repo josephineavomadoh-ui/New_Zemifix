@@ -6,6 +6,7 @@ import { hmacSha256, safeEqual } from '@/src/lib/server/authCrypto';
 import type { NextRequest } from 'next/server';
 import { prisma } from './prisma';
 import { cookies } from 'next/headers';
+import { resolveCompanyOperatingMode, type CompanyOperatingMode } from './operatingMode';
 import {
   withSecurityContext,
   type SecurityAccessScope,
@@ -116,6 +117,9 @@ export interface SessionPayload {
   branchId: string;
   departmentId?: string | null;
   accessScope: string;
+  tenantId?: string;
+  tenantSlug?: string;
+  dbName?: string;
   /**
    * Present and `true` only in tokens issued by the demo-session endpoint.
    * Absence is equivalent to a real staff session — the claim is never set to
@@ -138,6 +142,12 @@ export interface PreAuthPayload {
   channel: 'EMAIL' | 'SMS';
   /** Masked destination string — for display only, e.g. "+233 24 *** **33" */
   destination: string;
+  /** Multi-tenant database connection name */
+  dbName?: string;
+  /** Multi-tenant tenant ID */
+  tenantId?: string;
+  /** Multi-tenant tenant slug */
+  tenantSlug?: string;
 }
 
 /**
@@ -152,6 +162,9 @@ export async function createPreAuthToken(payload: PreAuthPayload): Promise<strin
     otpRecordId: payload.otpRecordId,
     channel: payload.channel,
     destination: payload.destination,
+    ...(payload.dbName ? { dbName: payload.dbName } : {}),
+    ...(payload.tenantId ? { tenantId: payload.tenantId } : {}),
+    ...(payload.tenantSlug ? { tenantSlug: payload.tenantSlug } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
@@ -194,6 +207,9 @@ export async function verifyPreAuthToken(token: string): Promise<PreAuthPayload 
       otpRecordId: payload['otpRecordId'] as string,
       channel: channel as 'EMAIL' | 'SMS',
       destination: payload['destination'] as string,
+      dbName: (payload['dbName'] as string | undefined) ?? undefined,
+      tenantId: (payload['tenantId'] as string | undefined) ?? undefined,
+      tenantSlug: (payload['tenantSlug'] as string | undefined) ?? undefined,
     };
   } catch {
     return null;
@@ -438,6 +454,10 @@ export interface AuthenticatedUser {
   approvalLimit?: any;
   isActive: boolean;
   locale: string;
+  tenantId?: string;
+  tenantSlug?: string;
+  dbName?: string;
+  operatingMode?: CompanyOperatingMode;
 }
 
 /**
@@ -509,6 +529,9 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
       branchId: payload['branchId'] as string,
       departmentId: (payload['departmentId'] as string | null | undefined) ?? null,
       accessScope: payload['accessScope'] as string,
+      tenantId: (payload['tenantId'] as string | undefined) ?? undefined,
+      tenantSlug: (payload['tenantSlug'] as string | undefined) ?? undefined,
+      dbName: (payload['dbName'] as string | undefined) ?? undefined,
       ...(rawIsDemo === true ? { isDemoSession: true as const } : {}),
     };
   } catch {
@@ -565,46 +588,142 @@ const fetchUserFromToken = cache(async (token: string): Promise<AuthenticatedUse
   // Never allow a real token to resolve to the demo identity
   if (payload.userId === demoAdminUser.id) return null;
 
-  try {
-    const user = await withSecurityContext(
-      {
-        userId: payload.userId,
-        branchId: payload.branchId,
-        departmentId: payload.departmentId,
-        accessScope: payload.accessScope as SecurityAccessScope,
-        realm: 'STAFF',
-      },
-      (tx) => tx.user.findUnique({
-        where: { id: payload.userId },
-        include: {
-          role: {
+  // -----------------------------------------------------------------------
+  // MULTI-TENANT SESSION PATH
+  // -----------------------------------------------------------------------
+  if (payload.dbName && payload.tenantId) {
+    try {
+      const { platformPrisma } = await import('./platformPrisma');
+      const { PrismaClient: TenantPrismaClient } = await import('@prisma/client');
+
+      // 1. Authoritative Platform Registry Validation
+      const tenant = await platformPrisma.tenant.findUnique({
+        where: { id: payload.tenantId },
+        include: { deployment: true },
+      });
+
+      if (
+        !tenant ||
+        tenant.status !== 'ACTIVE' ||
+        !tenant.deployment ||
+        tenant.deployment.status !== 'ACTIVE' ||
+        tenant.slug !== payload.tenantSlug ||
+        tenant.deployment.dbName !== payload.dbName
+      ) {
+        // Fail closed: Mismatched, inactive, or unverified tenant claims
+        return null;
+      }
+
+      // 2. Connect to validated tenant database
+      const rawAdminUrl = process.env.PROVISIONER_DATABASE_URL || 'postgresql://postgres:javvy@localhost:5432/postgres';
+      const adminUrlObj = new URL(rawAdminUrl);
+      adminUrlObj.pathname = `/${payload.dbName}`;
+      adminUrlObj.search = '?schema=public';
+
+      const tenantPrisma = new TenantPrismaClient({
+        datasources: { db: { url: adminUrlObj.toString() } },
+      });
+
+      try {
+        const [user, company] = await Promise.all([
+          tenantPrisma.user.findUnique({
+            where: { id: payload.userId },
             include: {
-              permissions: {
+              role: {
                 include: {
-                  permission: true,
+                  permissions: {
+                    include: {
+                      permission: true,
+                    },
+                  },
+                },
+              },
+              branch: {
+                select: {
+                  id: true,
+                  name: true,
+                  code: true,
+                  type: true,
+                  path: true,
+                },
+              },
+              department: {
+                select: {
+                  id: true,
+                  name: true,
+                  code: true,
                 },
               },
             },
-          },
-          branch: {
-            select: {
-              id: true,
-              name: true,
-              code: true,
-              type: true,
-              path: true,
-            },
-          },
-          department: {
-            select: {
-              id: true,
-              name: true,
-              code: true,
-            },
-          },
+          }),
+          tenantPrisma.company.findFirst({ select: { modes: true } }),
+        ]);
+
+        if (!user || !user.isActive || user.deletedAt) {
+          return null;
+        }
+
+        const { passwordHash: _, ...safeUser } = user;
+        const operatingMode = resolveCompanyOperatingMode(company?.modes);
+
+        return {
+          ...safeUser,
+          tenantId: payload.tenantId,
+          tenantSlug: payload.tenantSlug,
+          dbName: payload.dbName,
+          operatingMode,
+        } as unknown as AuthenticatedUser;
+      } finally {
+        await tenantPrisma.$disconnect().catch(() => {});
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    const [user, company] = await Promise.all([
+      withSecurityContext(
+        {
+          userId: payload.userId,
+          branchId: payload.branchId,
+          departmentId: payload.departmentId,
+          accessScope: payload.accessScope as SecurityAccessScope,
+          realm: 'STAFF',
         },
-      })
-    );
+        (tx) => tx.user.findUnique({
+          where: { id: payload.userId },
+          include: {
+            role: {
+              include: {
+                permissions: {
+                  include: {
+                    permission: true,
+                  },
+                },
+              },
+            },
+            branch: {
+              select: {
+                id: true,
+                name: true,
+                code: true,
+                type: true,
+                path: true,
+              },
+            },
+            department: {
+              select: {
+                id: true,
+                name: true,
+                code: true,
+              },
+            },
+          },
+        })
+      ),
+      prisma.company.findFirst({ select: { modes: true } }),
+    ]);
 
     // Immediate session invalidation if account is deactivated or marked deleted
     if (!user || !user.isActive || user.deletedAt) {
@@ -613,7 +732,12 @@ const fetchUserFromToken = cache(async (token: string): Promise<AuthenticatedUse
 
     // Safe return: passwordHash is not included in selection/mapping
     const { passwordHash: _, ...safeUser } = user;
-    return safeUser as unknown as AuthenticatedUser;
+    const operatingMode = resolveCompanyOperatingMode(company?.modes);
+
+    return {
+      ...safeUser,
+      operatingMode,
+    } as unknown as AuthenticatedUser;
   } catch (dbErr: unknown) {
     if (isDatabaseConnectionError(dbErr)) {
       // A configured-but-unreachable database must NEVER fall back to demo data
@@ -690,14 +814,18 @@ export function hasPermission(
   action: string
 ): boolean {
   if (!user || !user.role) return false;
+
   // System admin role has full access
   if (user.role.name === 'Admin') return true;
 
-  return (
-    user.role.permissions?.some(
+  // Database RolePermissions are authoritative
+  if (Array.isArray(user.role.permissions)) {
+    return user.role.permissions.some(
       (rp) =>
-        (rp.permission.resource === resource || rp.permission.resource === '*') &&
-        (rp.permission.action === action || rp.permission.action === '*')
-    ) ?? false
-  );
+        (rp.permission?.resource === resource || rp.permission?.resource === '*') &&
+        (rp.permission?.action === action || rp.permission?.action === '*')
+    );
+  }
+
+  return false;
 }

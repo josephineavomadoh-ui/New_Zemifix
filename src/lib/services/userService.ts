@@ -1,4 +1,7 @@
 import { prisma } from '../prisma';
+import { platformPrisma } from '../platformPrisma';
+import { decryptSecret } from '../platformEncryption';
+import { PrismaClient as TenantPrismaClient } from '@prisma/client';
 import { hashPassword } from '../auth';
 import { z } from 'zod';
 import {
@@ -42,7 +45,6 @@ const demoRoles = [
   { id: '0192e2b0-8a1c-7fc0-84a2-1b1d8f8a4005', name: 'FinanceApprover', isSystem: true, description: 'Dual-control checker for purchase orders & invoices' },
 ];
 
-// Explicit type for demo user records so type inconsistencies surface at compile time
 interface DemoUser {
   id: string;
   name: string;
@@ -196,19 +198,6 @@ export async function getUserByEmail(email: string) {
   }
 }
 
-/**
- * Dedicated authentication lookup for staff login.
- *
- * Differs from getUserByEmail() in three important ways:
- *   1. Requires a configured PostgreSQL database — never returns demo data.
- *   2. Excludes soft-deleted accounts (deletedAt IS NOT NULL).
- *   3. Returns the full User row including passwordHash so the caller can
- *      verify credentials internally. Callers MUST NOT forward passwordHash
- *      to any API response.
- *
- * Throws DatabaseUnavailableError when the database is configured but
- * unreachable. The login endpoint must surface this as 503, not 401.
- */
 export async function getUserForAuthentication(email: string) {
   try {
     const user = await prisma.user.findUnique({
@@ -234,6 +223,120 @@ export async function getUserForAuthentication(email: string) {
     }
     throw err;
   }
+}
+
+export interface ResolvedTenantUser {
+  user: any;
+  tenantId?: string;
+  tenantSlug?: string;
+  dbName?: string;
+  isMultiTenant: boolean;
+}
+
+/**
+ * Resolves the user account and active PostgreSQL tenant database for authentication.
+ * Checks platform tenant deployments in zemifix_platform_dev first.
+ * If 1 active multi-tenant account matches, authenticates against that tenant database.
+ * If 0 multi-tenant accounts match, falls back to single-tenant zemifix_dev.
+ * Fails closed with AMBIGUOUS_TENANT if multiple active tenants match without a slug parameter.
+ */
+export async function resolveTenantUserForAuthentication(
+  email: string,
+  requestedSlug?: string
+): Promise<ResolvedTenantUser | null> {
+  const cleanEmail = email.trim().toLowerCase();
+
+  // 1. Check zemifix_platform_dev for active multi-tenant deployments
+  try {
+    const activeTenants = await platformPrisma.tenant.findMany({
+      where: {
+        status: 'ACTIVE',
+        deployment: { status: 'ACTIVE' },
+        ...(requestedSlug ? { slug: requestedSlug.trim().toLowerCase() } : {}),
+      },
+      include: {
+        deployment: true,
+      },
+    });
+
+    const matches: Array<{
+      user: any;
+      tenantId: string;
+      tenantSlug: string;
+      dbName: string;
+    }> = [];
+
+    for (const t of activeTenants) {
+      if (!t.deployment?.dbName) continue;
+
+      const rawAdminUrl = process.env.PROVISIONER_DATABASE_URL || 'postgresql://postgres:javvy@localhost:5432/postgres';
+      const adminUrlObj = new URL(rawAdminUrl);
+      adminUrlObj.pathname = `/${t.deployment.dbName}`;
+      adminUrlObj.search = '?schema=public';
+      const tenantDbUrl = adminUrlObj.toString();
+
+      const tenantPrisma = new TenantPrismaClient({
+        datasources: { db: { url: tenantDbUrl } },
+      });
+
+      let user: any = null;
+      try {
+        user = await tenantPrisma.user.findUnique({
+          where: { email: cleanEmail },
+          include: {
+            role: true,
+            branch: true,
+            department: true,
+          },
+        });
+      } catch {
+        // Skip inaccessible tenant DBs during resolution
+      } finally {
+        await tenantPrisma.$disconnect().catch(() => {});
+      }
+
+      if (user && user.deletedAt === null) {
+        matches.push({
+          user,
+          tenantId: t.id,
+          tenantSlug: t.slug,
+          dbName: t.deployment.dbName,
+        });
+      }
+    }
+
+    if (matches.length === 1) {
+      const match = matches[0];
+      return {
+        user: match.user,
+        tenantId: match.tenantId,
+        tenantSlug: match.tenantSlug,
+        dbName: match.dbName,
+        isMultiTenant: true,
+      };
+    }
+
+    if (matches.length > 1 && !requestedSlug) {
+      throw new Error(
+        'AMBIGUOUS_TENANT: Multiple active tenant accounts match this email address. Please specify your company organization slug.'
+      );
+    }
+  } catch (err: any) {
+    if (err.message && err.message.startsWith('AMBIGUOUS_TENANT')) {
+      throw err;
+    }
+  }
+
+  // 2. Fallback to single-tenant zemifix_dev user lookup
+  const singleTenantUser = await getUserForAuthentication(cleanEmail);
+  if (singleTenantUser) {
+    return {
+      user: singleTenantUser,
+      isMultiTenant: false,
+    };
+  }
+
+  return null;
 }
 
 export async function createUser(input: z.infer<typeof createUserSchema>) {

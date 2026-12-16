@@ -7,3 +7,14 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Production Build Archives & Local Storage
+*.zip
+*.dump
+backups/
+storage/uploads/
+tmp/
+.worktrees/
+.idea/
+.agents/
+.artifacts/scratch/

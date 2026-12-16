@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getUserForAuthentication } from '@/src/lib/services/userService';
+import { PrismaClient as TenantPrismaClient } from '@prisma/client';
+import {
+  getUserForAuthentication,
+  resolveTenantUserForAuthentication,
+} from '@/src/lib/services/userService';
 import { getCompany } from '@/src/lib/services/organizationService';
 import { createOtpChallenge } from '@/src/lib/services/otpService';
 import { dispatchOtp, maskDestination } from '@/src/lib/services/deliveryService';
@@ -53,9 +57,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. getUserForAuthentication() requires PostgreSQL — throws DatabaseUnavailableError
-    // when the database is configured but unreachable.
-    const user = await getUserForAuthentication(email);
+    // 2. Resolve user across active multi-tenant databases and single-tenant dev DB
+    const resolvedResult = await resolveTenantUserForAuthentication(email);
+    const user = resolvedResult?.user;
 
     // User not found (or deleted) — run dummy verifyPassword for timing protection,
     // record failure, and return generic 401 response.
@@ -116,14 +120,30 @@ export async function POST(req: NextRequest) {
       destination = user.email;
     }
 
-    // 4. Create OTP challenge
-    const challengeResult = await createOtpChallenge({
-      userId: user.id,
-      destination,
-      channel,
-      purpose: 'LOGIN_MFA',
-      ipAddress,
-    });
+    // 4. Resolve target tenant Prisma client
+    const rawAdminUrl = process.env.PROVISIONER_DATABASE_URL || 'postgresql://postgres:javvy@localhost:5432/postgres';
+    const adminUrlObj = new URL(rawAdminUrl);
+    if (resolvedResult?.dbName) {
+      adminUrlObj.pathname = `/${resolvedResult.dbName}`;
+      adminUrlObj.search = '?schema=public';
+    }
+    const tenantDbUrl = resolvedResult?.dbName ? adminUrlObj.toString() : undefined;
+
+    const tenantPrismaClient = tenantDbUrl
+      ? new TenantPrismaClient({ datasources: { db: { url: tenantDbUrl } } })
+      : undefined;
+
+    // Create OTP challenge in resolved tenant DB (or default dev DB)
+    const challengeResult = await createOtpChallenge(
+      {
+        userId: user.id,
+        destination,
+        channel,
+        purpose: 'LOGIN_MFA',
+        ipAddress,
+      },
+      tenantPrismaClient
+    );
 
     // 5. Deliver OTP
     const deliveryResult = await dispatchOtp(
@@ -151,18 +171,15 @@ export async function POST(req: NextRequest) {
       otpRecordId: challengeResult.otpRecordId,
       channel,
       destination: masked,
+      dbName: resolvedResult?.dbName,
+      tenantId: resolvedResult?.tenantId,
+      tenantSlug: resolvedResult?.tenantSlug,
     });
 
     // ---- Development OTP cache (challenge‑id keyed) ----
     if (isDevLike()) {
-      // Lazy import to avoid pulling dev store into production bundle.
       const { setOtp } = await import('@/src/lib/services/devOtpStore');
-      const { prisma } = await import('@/src/lib/prisma');
-      const otpRow = await prisma.authOtp.findUnique({
-        where: { id: challengeResult.otpRecordId },
-        select: { expiresAt: true },
-      });
-      const expiresAt = otpRow?.expiresAt ?? new Date(Date.now() + 5 * 60 * 1000);
+      const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
       setOtp(challengeResult.otpRecordId, challengeResult.plainCode, expiresAt);
     }
 

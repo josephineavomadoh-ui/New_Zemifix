@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateBase32Secret } from '@/src/lib/platformAuth';
 import { validatePlatformCsrf, csrfRejectResponse } from '@/src/lib/platformCsrf';
-import { verifyEnrollmentToken, setPendingEnrollment } from '@/src/lib/platformMfaEnrollment';
+import { verifyEnrollmentToken, setPendingEnrollment, getPendingEnrollmentSecret } from '@/src/lib/platformMfaEnrollment';
 import { logPlatformAudit } from '@/src/lib/platformAuditService';
 
 export async function POST(req: NextRequest) {
@@ -22,8 +22,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid or expired enrollment token' }, { status: 401 });
     }
 
-    const secret = generateBase32Secret();
-    setPendingEnrollment(adminInfo.adminId, secret);
+    // Reuse existing unexpired pending enrollment secret for this challenge to ensure idempotency
+    let secret = getPendingEnrollmentSecret(adminInfo.adminId);
+    if (!secret) {
+      const generatedSecret = generateBase32Secret();
+      secret = setPendingEnrollment(adminInfo.adminId, generatedSecret);
+    }
 
     const issuer = 'ZemiFixPlatform';
     const accountName = encodeURIComponent(adminInfo.email);

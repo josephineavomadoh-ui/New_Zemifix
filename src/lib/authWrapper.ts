@@ -13,6 +13,8 @@ import {
   DatabaseUnavailableError,
 } from './db-errors';
 
+export type OperatingModeType = 'facility' | 'contractor';
+
 export interface ApiSecurityOptions {
   /** Security Realm (defaults to 'STAFF') */
   realm?: SecurityRealm;
@@ -24,6 +26,8 @@ export interface ApiSecurityOptions {
   roles?: string[];
   /** Allow unauthenticated execution under 'AUTH', 'PUBLIC_QR', or 'STAFF' */
   allowAnonymous?: boolean;
+  /** Required operating mode e.g. 'facility' | 'contractor' */
+  requiredMode?: OperatingModeType;
   /** Optional transaction host client (defaults to global prisma) */
   client?: any;
 }
@@ -39,6 +43,34 @@ export type ApiHandler<T = any> = (
   req: NextRequest,
   ctx: ApiHandlerContext
 ) => Promise<NextResponse | T>;
+
+/**
+ * Validates whether the given operating mode ('facility' | 'contractor') is enabled
+ * for the company in the active database transaction context.
+ * A mode is enabled ONLY when its corresponding value is explicitly boolean true.
+ * Throws ForbiddenError if disabled, missing, or invalid.
+ */
+export async function verifyOperatingMode(
+  tx: Prisma.TransactionClient,
+  mode: OperatingModeType
+): Promise<void> {
+  const company = await tx.company.findFirst({
+    select: { modes: true },
+  });
+
+  if (!company || !company.modes || typeof company.modes !== 'object' || Array.isArray(company.modes)) {
+    const label = mode === 'contractor' ? 'Contractor' : 'Facility';
+    throw new ForbiddenError(`FORBIDDEN: ${label} operating mode is disabled for this organization.`);
+  }
+
+  const modesObj = company.modes as Record<string, unknown>;
+  const isEnabled = mode === 'contractor' ? modesObj.contractor === true : modesObj.facility === true;
+
+  if (!isEnabled) {
+    const label = mode === 'contractor' ? 'Contractor' : 'Facility';
+    throw new ForbiddenError(`FORBIDDEN: ${label} operating mode is disabled for this organization.`);
+  }
+}
 
 /**
  * Higher-order function wrapping API handlers with authentication,
@@ -129,6 +161,9 @@ export function withApiSecurity<T = any>(
       const resolvedParams = routeParams?.params ? await routeParams.params : undefined;
 
       const executeCallback = async (tx: Prisma.TransactionClient) => {
+        if (options.requiredMode) {
+          await verifyOperatingMode(tx, options.requiredMode);
+        }
         return await handler(req, {
           user,
           securityContext: secContext,
@@ -137,9 +172,28 @@ export function withApiSecurity<T = any>(
         });
       };
 
-      // 2. Execute Handler inside Signed Security Context Transaction
-      if (options.client) {
-        return await withSecurityContext(options.client, secContext, executeCallback);
+      // 2. Resolve Multi-Tenant Database Client if user belongs to provisioned tenant
+      let resolvedTenantClient: any = options.client;
+      const userObj = user as any;
+      if (!resolvedTenantClient && userObj?.dbName && userObj?.tenantId) {
+        const { resolveTenantPrismaClient } = await import('./tenantClientFactory');
+        const tenantClient = await resolveTenantPrismaClient({
+          tenantId: userObj.tenantId,
+          tenantSlug: userObj.tenantSlug,
+          dbName: userObj.dbName,
+        });
+        if (!tenantClient) {
+          return NextResponse.json(
+            { error: 'FORBIDDEN: Tenant database is inaccessible or deactivated.' },
+            { status: 403 }
+          );
+        }
+        resolvedTenantClient = tenantClient;
+      }
+
+      // 3. Execute Handler inside Signed Security Context Transaction
+      if (resolvedTenantClient) {
+        return await withSecurityContext(resolvedTenantClient, secContext, executeCallback);
       }
       return await withSecurityContext(secContext, executeCallback);
     } catch (err: unknown) {

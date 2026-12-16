@@ -52,21 +52,32 @@ export async function hashPlatformPassword(plainPassword: string): Promise<strin
   return await bcrypt.hash(plainPassword, salt);
 }
 
-export function generateBase32Secret(length = 20): string {
-  const buffer = crypto.randomBytes(length);
+export function base32Encode(buffer: Buffer | Uint8Array): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let output = '';
   let bits = 0;
   let value = 0;
+  let output = '';
+
   for (let i = 0; i < buffer.length; i++) {
     value = (value << 8) | buffer[i];
     bits += 8;
     while (bits >= 5) {
       output += alphabet[(value >>> (bits - 5)) & 31];
       bits -= 5;
+      value = value & ((1 << bits) - 1);
     }
   }
+
+  if (bits > 0) {
+    output += alphabet[(value << (5 - bits)) & 31];
+  }
+
   return output;
+}
+
+export function generateBase32Secret(length = 20): string {
+  const buffer = crypto.randomBytes(length);
+  return base32Encode(buffer);
 }
 
 /**
@@ -93,12 +104,11 @@ export function verifyTotpCode(secretBase32: string, token: string, window = 1):
   return false;
 }
 
-function base32Decode(base32: string): Buffer {
+export function base32Decode(base32: string): Buffer {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = 0;
   let value = 0;
-  let index = 0;
-  const output = [];
+  const output: number[] = [];
 
   for (let i = 0; i < base32.length; i++) {
     const char = base32.charAt(i).toUpperCase();
@@ -110,8 +120,10 @@ function base32Decode(base32: string): Buffer {
     if (bits >= 8) {
       bits -= 8;
       output.push((value >> bits) & 0xff);
+      value = value & ((1 << bits) - 1);
     }
   }
+
   return Buffer.from(output);
 }
 

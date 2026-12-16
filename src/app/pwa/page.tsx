@@ -253,6 +253,11 @@ export default function TechnicianPwaPage() {
                   <WorkOrderStatusBadge status={wo.status} size="sm" />
                 </div>
                 <div className="font-semibold text-sm text-[#0B1336]">{wo.title}</div>
+                {(wo.customer?.name || wo.customerName) && (
+                  <div className="inline-flex items-center text-xs font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded w-fit">
+                    Customer: {wo.customer?.name ?? wo.customerName} {(wo.site?.name ?? wo.siteName) ? `· ${wo.site?.name ?? wo.siteName}` : ''}
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-xs text-gray-400 pt-1 border-t border-gray-50">
                   <span>{wo.asset?.name ?? wo.location?.name ?? '—'}</span>
                   <WorkOrderPriorityBadge priority={wo.priority} size="sm" />

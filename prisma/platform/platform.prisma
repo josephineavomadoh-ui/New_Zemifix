@@ -118,6 +118,8 @@ model TenantDeployment {
   dbUrlEncrypted    String?          @db.Text
   storageBucket     String           @db.VarChar(255)
   customDomain      String?          @unique @db.VarChar(255)
+  fencingToken      String?          @db.VarChar(100)
+  leaseExpiresAt    DateTime?        @db.Timestamptz
   status            DeploymentStatus @default(PENDING)
   createdAt         DateTime         @default(now()) @db.Timestamptz
   updatedAt         DateTime         @updatedAt @db.Timestamptz
@@ -192,4 +194,56 @@ model PlatformSession {
   @@index([platformUserId])
   @@index([jti])
   @@map("platform_sessions")
+}
+
+model PlatformRegistrationOtp {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email      String    @unique @db.VarChar(255)
+  otpCode    String    @db.VarChar(10)
+  attempts   Int       @default(0) @db.Integer
+  expiresAt  DateTime  @db.Timestamptz
+  verifiedAt DateTime? @db.Timestamptz
+  createdAt  DateTime  @default(now()) @db.Timestamptz
+  updatedAt  DateTime  @updatedAt @db.Timestamptz
+
+  @@index([email])
+  @@map("platform_registration_otps")
+}
+
+model PlatformConsumedProofToken {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tokenHash  String   @unique @db.VarChar(128)
+  email      String   @db.VarChar(255)
+  consumedAt DateTime @default(now()) @db.Timestamptz
+  expiresAt  DateTime @db.Timestamptz
+
+  @@index([tokenHash])
+  @@index([email])
+  @@map("platform_consumed_proof_tokens")
+}
+
+model PlatformRateLimit {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  rateKey      String   @unique @db.VarChar(200)
+  requestCount Int      @default(1) @db.Integer
+  resetAt      DateTime @db.Timestamptz
+  updatedAt    DateTime @updatedAt @db.Timestamptz
+
+  @@index([rateKey])
+  @@map("platform_rate_limits")
+}
+
+model PlatformAdminActivationToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tokenHash String    @unique @db.VarChar(128)
+  userId    String    @db.VarChar(100)
+  userEmail String    @db.VarChar(255)
+  tenantId  String?   @db.VarChar(100)
+  expiresAt DateTime  @db.Timestamptz
+  usedAt    DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  updatedAt DateTime  @updatedAt @db.Timestamptz
+
+  @@index([userEmail])
+  @@map("platform_admin_activation_tokens")
 }

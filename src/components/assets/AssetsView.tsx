@@ -11,6 +11,7 @@ import { StatusBadge } from '@/src/components/ui/StatusBadge';
 import { Tabs } from '@/src/components/ui/Tabs';
 import { demoAssets } from '@/src/lib/demo/assets';
 import { branches, formatGhs, assetCategories } from '@/src/lib/demo/common';
+import { SearchableSelect } from '@/src/components/ui/SearchableSelect';
 import type { AssetDetail, AssetStatus, AssetCriticality } from '@/src/lib/types';
 
 const STATUS_DISPLAY: Record<AssetStatus, string> = {
@@ -346,8 +347,19 @@ interface AssetForm { tag: string; name: string; category: string; criticality: 
 function CreateAssetModal({ open, onClose, onCreate }: { open: boolean; onClose: () => void; onCreate: (f: AssetForm) => void }) {
   const blank: AssetForm = { tag: '', name: '', category: 'HVAC', criticality: 'Medium', manufacturer: '', model: '', serialNumber: '', branch: branches[0].name, location: '', department: 'Engineering & Maintenance', custodian: '', commissioningDate: '', purchaseDate: '', purchaseCost: '' };
   const [form, setForm] = useState<AssetForm>(blank);
+  const [categories, setCategories] = useState<string[]>(assetCategories as unknown as string[]);
   const u = (p: Partial<AssetForm>) => setForm((f) => ({ ...f, ...p }));
   const submit = (e: React.FormEvent) => { e.preventDefault(); if (!form.tag || !form.name) return; onCreate(form); setForm(blank); };
+
+  const handleCreateCategory = (newCat: string) => {
+    const trimmed = newCat.trim();
+    if (!trimmed) return;
+    const exists = categories.some((c) => c.toLowerCase() === trimmed.toLowerCase());
+    if (!exists) {
+      setCategories((prev) => [...prev, trimmed]);
+    }
+    u({ category: trimmed });
+  };
 
   return (
     <Modal open={open} onClose={onClose} title="Register New Asset" size="lg"
@@ -359,7 +371,17 @@ function CreateAssetModal({ open, onClose, onCreate }: { open: boolean; onClose:
           <Field label="Asset name" required><input className={inputClass} value={form.name} onChange={(e) => u({ name: e.target.value })} /></Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Category"><select className={inputClass} value={form.category} onChange={(e) => u({ category: e.target.value })}>{assetCategories.map((c) => <option key={c}>{c}</option>)}</select></Field>
+          <Field label="Category">
+            <SearchableSelect
+              options={categories.map((c) => ({ value: c, label: c }))}
+              value={form.category}
+              onChange={(val) => u({ category: val })}
+              placeholder="Select or create category..."
+              onCreateNew={handleCreateCategory}
+              createNewText="Create new category:"
+              allowClear={false}
+            />
+          </Field>
           <Field label="Criticality"><select className={inputClass} value={form.criticality} onChange={(e) => u({ criticality: e.target.value })}><option>Low</option><option>Medium</option><option>High</option><option>Critical</option></select></Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -368,7 +390,15 @@ function CreateAssetModal({ open, onClose, onCreate }: { open: boolean; onClose:
         </div>
         <Field label="Serial number"><input className={inputClass} value={form.serialNumber} onChange={(e) => u({ serialNumber: e.target.value })} /></Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Branch"><select className={inputClass} value={form.branch} onChange={(e) => u({ branch: e.target.value })}>{branches.map((b) => <option key={b.id}>{b.name}</option>)}</select></Field>
+          <Field label="Branch">
+            <SearchableSelect
+              options={branches.map((b) => ({ value: b.name, label: b.name }))}
+              value={form.branch}
+              onChange={(val) => u({ branch: val })}
+              placeholder="Select branch..."
+              allowClear={false}
+            />
+          </Field>
           <Field label="Location" required><input className={inputClass} value={form.location} onChange={(e) => u({ location: e.target.value })} /></Field>
         </div>
         <div className="grid grid-cols-2 gap-3">

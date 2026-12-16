@@ -40,7 +40,7 @@ async function main() {
         fiscalYearStart: 1,
         modes: {
           facility: true,
-          contractor: true,
+          contractor: false,
         },
         numberPrefixes: {
           workOrder: 'WO-',
@@ -128,22 +128,46 @@ async function main() {
       },
     });
 
-    // Link all to Admin role
-    await prisma.rolePermission.upsert({
-      where: {
-        roleId_permissionId: {
-          roleId: roleMap['Admin'],
+    // Link permissions to Admin and specific system roles
+    const rolesToGrant = ['Admin'];
+    if (['work_order', 'asset', 'inventory', 'report', 'audit'].includes(p.resource)) {
+      rolesToGrant.push('Manager', 'Supervisor', 'Auditor');
+    }
+    if (p.resource === 'work_order' && ['read', 'create', 'update', 'assign'].includes(p.action)) {
+      rolesToGrant.push('Planner');
+    }
+    if (p.resource === 'work_order' && ['read', 'update'].includes(p.action)) {
+      rolesToGrant.push('Technician');
+    }
+    if ((p.resource === 'inventory' || p.resource === 'stock' || p.resource === 'work_order') && p.action === 'read') {
+      rolesToGrant.push('Storekeeper');
+    }
+    if (p.resource === 'stock' && p.action === 'issue') {
+      rolesToGrant.push('Storekeeper', 'Technician');
+    }
+    if ((p.resource === 'invoice' || p.resource === 'report' || p.resource === 'work_order') && p.action === 'read') {
+      rolesToGrant.push('Finance', 'Cashier');
+    }
+
+    for (const roleName of rolesToGrant) {
+      const rId = roleMap[roleName];
+      if (!rId) continue;
+      await prisma.rolePermission.upsert({
+        where: {
+          roleId_permissionId: {
+            roleId: rId,
+            permissionId: perm.id,
+          },
+        },
+        update: {},
+        create: {
+          roleId: rId,
           permissionId: perm.id,
         },
-      },
-      update: {},
-      create: {
-        roleId: roleMap['Admin'],
-        permissionId: perm.id,
-      },
-    });
+      });
+    }
   }
-  console.log(`[Seed] Upserted ${permissionsList.length} permissions & linked to Admin`);
+  console.log(`[Seed] Upserted ${permissionsList.length} permissions & linked to system roles`);
 
   // 4. Branch Tree (Materialized paths - Section 4.2)
   // Head Office (Root)

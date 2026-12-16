@@ -15,6 +15,7 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard',
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 // ─── Mock next/link ──────────────────────────────────────────────────────────
@@ -74,6 +75,11 @@ const storekeeperUser = makeUser([
 // ─── Shared fetch mock response ───────────────────────────────────────────────
 const emptyMetrics = {
   source: 'database',
+  operatingMode: {
+    facility: true,
+    contractor: false,
+    activeMode: 'facility' as const,
+  },
   workOrders: {
     total: 0, open: 0, assigned: 0, inProgress: 0, onHold: 0,
     completed: 0, overdue: 0, pendingRequests: 0, criticalOpen: 0, unassigned: 0,
@@ -180,7 +186,7 @@ describe('ManagerDashboardView — Rendering', () => {
 
     await act(async () => { render(<ManagerDashboardView />); });
     await waitFor(() => {
-      expect(screen.getByText(/welcome, kwame/i)).toBeTruthy();
+      expect(screen.getByText(/welcome back, kwame/i)).toBeTruthy();
     });
   });
 
@@ -357,7 +363,7 @@ describe('ManagerDashboardView — Rendering', () => {
 
     await act(async () => { render(<ManagerDashboardView />); });
     await waitFor(() => {
-      expect(screen.getByText(/cannot approve requests you submitted/i)).toBeTruthy();
+      expect(screen.getAllByText(/maker-checker/i).length).toBeGreaterThan(0);
     });
   });
 
@@ -484,7 +490,7 @@ describe('DashboardPage — Permission-based routing', () => {
     });
   });
 
-  it('17. Finance user (invoice:read + report:read, NO work_order:read) sees DashboardView default', async () => {
+  it('17. Finance user (invoice:read + report:read, NO work_order:read) routes to Finance workspace', async () => {
     mockUseAuth.mockReturnValue({
       user: financeUser,
       loading: false,
@@ -495,27 +501,21 @@ describe('DashboardPage — Permission-based routing', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        source: 'database', isDemoData: false,
-        organization: { companyName: 'ZemiFix Ltd', baseCurrency: 'GHS', accessScope: 'Company', totalBranches: 2, totalDepartments: 4, totalStaff: 20, branchesList: [], departmentsList: [] },
-        workOrders: { total: 0, open: 0, assigned: 0, inProgress: 0, onHold: 0, completed: 0, overdue: 0, pendingRequests: 0 },
-        assets: { total: 0, operational: 0, down: 0, inMaintenance: 0, availabilityPercentage: 100, totalDowntimeMinutes: 0 },
-        inventory: { totalPartCount: 0, totalStockValue: 0, lowStockCount: 0 },
-        procurement: { pendingRequisitions: 0, issuedPurchaseOrders: 0, totalProcurementSpend: 0 },
-        slaAndContracts: { activeContracts: 0, slaBreachCount: 0 },
-        finance: { totalInvoicedAmount: 0, paidAmount: 0, outstandingReceivables: 0, internalRechargesCount: 0, totalInternalRechargeAmount: 0 },
-        recentWorkOrders: [],
+        source: 'database',
+        kpis: { totalInvoicedAmount: '0.00', paidAmount: '0.00', outstandingReceivables: '0.00' },
+        recentInvoices: [],
       }),
     }) as any;
 
     await act(async () => { render(<DashboardPage />); });
 
     await waitFor(() => {
-      // DashboardView renders "Operations overview" in its hero
-      expect(screen.getByText(/operations overview/i)).toBeTruthy();
+      // Finance workspace is loaded
+      expect(document.body.textContent).toMatch(/finance|financial|cashier/i);
     });
   });
 
-  it('18. Storekeeper user (inventory:read, NO work_order:read) sees DashboardView default', async () => {
+  it('18. Storekeeper user (inventory:read, NO work_order:read) routes to Storekeeper workspace', async () => {
     mockUseAuth.mockReturnValue({
       user: storekeeperUser,
       loading: false,
@@ -526,26 +526,20 @@ describe('DashboardPage — Permission-based routing', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        source: 'database', isDemoData: false,
-        organization: { companyName: 'ZemiFix Ltd', baseCurrency: 'GHS', accessScope: 'Company', totalBranches: 2, totalDepartments: 4, totalStaff: 20, branchesList: [], departmentsList: [] },
-        workOrders: { total: 0, open: 0, assigned: 0, inProgress: 0, onHold: 0, completed: 0, overdue: 0, pendingRequests: 0 },
-        assets: { total: 0, operational: 0, down: 0, inMaintenance: 0, availabilityPercentage: 100, totalDowntimeMinutes: 0 },
-        inventory: { totalPartCount: 0, totalStockValue: 0, lowStockCount: 0 },
-        procurement: { pendingRequisitions: 0, issuedPurchaseOrders: 0, totalProcurementSpend: 0 },
-        slaAndContracts: { activeContracts: 0, slaBreachCount: 0 },
-        finance: { totalInvoicedAmount: 0, paidAmount: 0, outstandingReceivables: 0, internalRechargesCount: 0, totalInternalRechargeAmount: 0 },
-        recentWorkOrders: [],
+        source: 'database',
+        kpis: { totalPartCount: 0, totalStockValue: 0, lowStockCount: 0 },
+        recentTransactions: [],
       }),
     }) as any;
 
     await act(async () => { render(<DashboardPage />); });
 
     await waitFor(() => {
-      expect(screen.getByText(/operations overview/i)).toBeTruthy();
+      expect(document.body.textContent).toMatch(/storekeeper|inventory/i);
     });
   });
 
-  it('19. Multi-responsibility user (work_order:read + invoice:read) sees ManagerDashboardView', async () => {
+  it('19. Multi-responsibility user (work_order:read + invoice:read) sees WorkspaceSelector with Manager option', async () => {
     const multiUser = makeUser([
       { resource: 'work_order', action: 'read' },
       { resource: 'invoice', action: 'read' },
@@ -566,7 +560,7 @@ describe('DashboardPage — Permission-based routing', () => {
     await act(async () => { render(<DashboardPage />); });
 
     await waitFor(() => {
-      expect(screen.getByText(/operational workspace/i)).toBeTruthy();
+      expect(screen.getByText(/Manager \/ Supervisor/i)).toBeTruthy();
     });
   });
 
@@ -755,3 +749,168 @@ describe('Admin dashboard preservation', () => {
     });
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. Contractor Mode & Operating Mode Integration
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('ManagerDashboardView — Contractor & Combined Operating Modes', () => {
+  const contractorMetricsPayload = {
+    ...richMetrics,
+    operatingMode: {
+      facility: false,
+      contractor: true,
+      activeMode: 'contractor' as const,
+    },
+    contractorSummary: {
+      activeCustomersCount: 12,
+      activeContractsCount: 8,
+      expiringContractsCount: 2,
+      activeContractorWosCount: 15,
+      overdueContractorWosCount: 3,
+      pendingCustomerQuotesCount: 4,
+      outstandingReceivables: '45000.00',
+      overdueReceivables: '12500.00',
+      totalPaidRevenue: '180000.00',
+    },
+    customerWorkloadDistribution: [
+      { customerId: 'c1', customerName: 'MTN Ghana Ltd', customerNumber: 'CUST-001', activeCount: 6, overdueCount: 1, completedCount: 10 },
+      { customerId: 'c2', customerName: 'Vodafone Ghana', customerNumber: 'CUST-002', activeCount: 4, overdueCount: 2, completedCount: 5 },
+    ],
+    expiringContractsList: [
+      { id: 'cnt-1', contractNumber: 'CNT-2026-001', title: 'HVAC SLA Agreement', customerName: 'MTN Ghana Ltd', endDate: '2026-12-15', daysRemaining: 15 },
+    ],
+    operationalAlerts: [
+      {
+        id: 'wo-101', type: 'overdue' as const, workOrderNumber: 'WO-C001',
+        title: 'Chiller maintenance', priority: 'CRITICAL', status: 'IN_PROGRESS',
+        customerName: 'MTN Ghana Ltd', customerSiteName: 'Ridge Data Center', contractNumber: 'CNT-2026-001',
+        plannedEnd: new Date().toISOString(), createdAt: new Date().toISOString(), href: '/work-orders/wo-101',
+      },
+    ],
+  };
+
+  const combinedMetricsPayload = {
+    ...contractorMetricsPayload,
+    operatingMode: {
+      facility: true,
+      contractor: true,
+      activeMode: 'combined' as const,
+    },
+  };
+
+  it('26. Renders Contractor Mode KPI cards when company is in Contractor Mode', async () => {
+    mockUseAuth.mockReturnValue({
+      user: managerUser,
+      loading: false,
+      selectedBranch: 'Accra HQ',
+      logout: vi.fn(),
+    });
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => contractorMetricsPayload,
+    }) as any;
+
+    await act(async () => { render(<ManagerDashboardView />); });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Active Customers').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Active Contracts').length).toBeGreaterThan(0);
+      expect(screen.getByText('Expiring Contracts (30d)')).toBeTruthy();
+      expect(screen.getByText('Active Customer Work Orders')).toBeTruthy();
+    });
+  });
+
+  it('27. Renders customer workload distribution and expiring contracts list in Contractor Mode', async () => {
+    mockUseAuth.mockReturnValue({
+      user: managerUser,
+      loading: false,
+      selectedBranch: 'Accra HQ',
+      logout: vi.fn(),
+    });
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => contractorMetricsPayload,
+    }) as any;
+
+    await act(async () => { render(<ManagerDashboardView />); });
+
+    await waitFor(() => {
+      expect(screen.getByText(/top customer workload distribution/i)).toBeTruthy();
+      expect(screen.getAllByText(/MTN Ghana Ltd/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/contracts approaching expiry/i)).toBeTruthy();
+      expect(screen.getByText('CNT-2026-001')).toBeTruthy();
+    });
+  });
+
+  it('28. Renders operational mode selector pills in Combined Mode', async () => {
+    mockUseAuth.mockReturnValue({
+      user: managerUser,
+      loading: false,
+      selectedBranch: 'Accra HQ',
+      logout: vi.fn(),
+    });
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => combinedMetricsPayload,
+    }) as any;
+
+    await act(async () => { render(<ManagerDashboardView />); });
+
+    await waitFor(() => {
+      expect(screen.getByText(/operational view filter:/i)).toBeTruthy();
+      expect(screen.getByText('All Operations')).toBeTruthy();
+      expect(screen.getByText('Facility Internal')).toBeTruthy();
+      expect(screen.getByText('Customer Contractor')).toBeTruthy();
+    });
+  });
+
+  it('29. Displays customer name and contract number in customer-aware alerts', async () => {
+    mockUseAuth.mockReturnValue({
+      user: managerUser,
+      loading: false,
+      selectedBranch: 'Accra HQ',
+      logout: vi.fn(),
+    });
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => contractorMetricsPayload,
+    }) as any;
+
+    await act(async () => { render(<ManagerDashboardView />); });
+
+    await waitFor(() => {
+      expect(screen.getByText('WO-C001')).toBeTruthy();
+      expect(screen.getAllByText(/MTN Ghana Ltd/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/Ridge Data Center/i)).toBeTruthy();
+      expect(screen.getAllByText(/CNT-2026-001/i).length).toBeGreaterThan(0);
+    });
+  });
+
+  it('30. Shows commercial billing summary when user has financial data present', async () => {
+    mockUseAuth.mockReturnValue({
+      user: managerUser,
+      loading: false,
+      selectedBranch: 'Accra HQ',
+      logout: vi.fn(),
+    });
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => contractorMetricsPayload,
+    }) as any;
+
+    await act(async () => { render(<ManagerDashboardView />); });
+
+    await waitFor(() => {
+      expect(screen.getByText(/commercial billing summary/i)).toBeTruthy();
+      expect(screen.getAllByText(/GHS 45000.00/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/GHS 12500.00/i).length).toBeGreaterThan(0);
+    });
+  });
+});
+

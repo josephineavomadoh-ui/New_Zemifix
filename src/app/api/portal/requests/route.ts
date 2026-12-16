@@ -3,9 +3,11 @@ import { getCurrentPortalContact } from '@/src/lib/portalAuth';
 import { prisma } from '@/src/lib/prisma';
 import { getAuthorizedSiteIdsForContact } from '@/src/lib/services/portalService';
 import { generateUuidV7 } from '@/src/lib/uuid';
+import { verifyOperatingMode } from '@/src/lib/authWrapper';
 
 export async function GET(req: NextRequest) {
   try {
+    await verifyOperatingMode(prisma as any, 'contractor');
     const contact = await getCurrentPortalContact(req);
     if (!contact) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -27,12 +29,14 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ requests, count: requests.length });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message ?? 'Failed to fetch customer maintenance requests' }, { status: 500 });
+    const status = err.message?.startsWith('FORBIDDEN:') ? 403 : 500;
+    return NextResponse.json({ error: err.message ?? 'Failed to fetch customer maintenance requests' }, { status });
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
+    await verifyOperatingMode(prisma as any, 'contractor');
     const contact = await getCurrentPortalContact(req);
     if (!contact) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -80,6 +84,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, intake }, { status: 201 });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message ?? 'Failed to submit service request' }, { status: 500 });
+    const status = err.message?.startsWith('FORBIDDEN:') ? 403 : 500;
+    return NextResponse.json({ error: err.message ?? 'Failed to submit service request' }, { status });
   }
 }

@@ -3,12 +3,12 @@ import { platformPrisma } from '@/src/lib/platformPrisma';
 import {
   verifyPlatformPassword,
   checkPlatformLoginRateLimit,
-  createPlatformSession,
-  verifyTotpCode,
 } from '@/src/lib/platformAuth';
-import { decryptSecret } from '@/src/lib/platformEncryption';
 import { validatePlatformCsrf, csrfRejectResponse } from '@/src/lib/platformCsrf';
-import { signEnrollmentToken } from '@/src/lib/platformMfaEnrollment';
+import {
+  signEnrollmentToken,
+  createPlatformAdminLoginOtpChallenge,
+} from '@/src/lib/platformMfaEnrollment';
 import { logPlatformAudit } from '@/src/lib/platformAuditService';
 
 export async function POST(req: NextRequest) {
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { email, password, totpCode } = body;
+    const { email, password } = body;
 
     if (!email || !password) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
@@ -67,72 +67,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 });
     }
 
-    // Mandatory MFA verification / enrollment flow
-    if (admin.mfaEnabled) {
-      if (!totpCode) {
-        return NextResponse.json({
-          status: 'MFA_REQUIRED',
-          message: 'TOTP authentication code is required.',
-          requiresMfa: true,
-        }, { status: 200 });
-      }
+    // Always generate 6-digit OTP challenge for Platform Admin login verification
+    const { plainCode } = createPlatformAdminLoginOtpChallenge(admin.id);
+    const enrollmentToken = await signEnrollmentToken(admin.id, admin.email);
 
-      const decryptedSecret = decryptSecret(admin.mfaSecret ?? '');
-      if (!decryptedSecret || !verifyTotpCode(decryptedSecret, totpCode)) {
-        await logPlatformAudit({
-          platformUserId: admin.id,
-          action: 'PLATFORM_MFA_FAILED',
-          targetResource: 'PlatformUser',
-          outcome: 'FAILURE',
-          clientIp,
-          payload: { email },
-        });
-        return NextResponse.json({ error: 'Invalid TOTP authentication code' }, { status: 401 });
-      }
-    } else {
-      // Issue restricted enrollment challenge token (does not grant full session)
-      const enrollmentToken = await signEnrollmentToken(admin.id, admin.email);
-      await logPlatformAudit({
-        platformUserId: admin.id,
-        action: 'PLATFORM_MFA_ENROLLMENT_CHALLENGE_ISSUED',
-        targetResource: 'PlatformUser',
-        outcome: 'SUCCESS',
-        clientIp,
-        payload: { email },
-      });
-
-      return NextResponse.json({
-        status: 'MFA_ENROLLMENT_REQUIRED',
-        message: 'Mandatory TOTP MFA enrollment required for platform administrators.',
-        requiresMfaEnrollment: true,
-        enrollmentToken,
-      }, { status: 200 });
-    }
-
-    // Create full authenticated session
-    const { token } = await createPlatformSession(admin.id);
+    console.log('====================================================');
+    console.log(`[PLATFORM ADMIN LOGIN 6-DIGIT OTP]: ${plainCode}`);
+    console.log(`Destination: ${admin.email}`);
+    console.log('Expires in: 5 minutes');
+    console.log('====================================================');
 
     await logPlatformAudit({
       platformUserId: admin.id,
-      action: 'PLATFORM_LOGIN_SUCCESS',
+      action: 'PLATFORM_LOGIN_OTP_DISPATCHED',
       targetResource: 'PlatformUser',
       outcome: 'SUCCESS',
       clientIp,
       payload: { email: admin.email },
     });
 
-    const res = NextResponse.json({ success: true, admin: { id: admin.id, name: admin.name, email: admin.email } });
-    res.cookies.set({
-      name: 'zemifix_platform_session',
-      value: token,
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      path: '/',
-      maxAge: 4 * 60 * 60, // 4 hours
-    });
-
-    return res;
+    return NextResponse.json({
+      status: 'MFA_REQUIRED',
+      message: 'A 6-digit verification code has been printed to the server terminal.',
+      requiresMfa: true,
+      enrollmentToken,
+    }, { status: 200 });
   } catch (err: any) {
     return NextResponse.json({ error: err.message ?? 'Internal server error' }, { status: 500 });
   }

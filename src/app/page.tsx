@@ -1,12 +1,7 @@
-import { Shell } from '@/src/components/layout/Shell';
-import { DashboardView } from '@/src/components/dashboard/DashboardView';
+import { ZemiFixPublicLandingPage } from '@/src/components/public/ZemiFixPublicLandingPage';
 
 export const dynamic = 'force-dynamic';
 
 export default function Page() {
-  return (
-    <Shell>
-      <DashboardView />
-    </Shell>
-  );
+  return <ZemiFixPublicLandingPage />;
 }

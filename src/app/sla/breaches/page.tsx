@@ -1,12 +1,14 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { AlertTriangle, RefreshCw, AlertCircle } from 'lucide-react';
 import { PageHeader } from '@/src/components/ui/PageHeader';
 import { EmptyState } from '@/src/components/ui/EmptyState';
 import { LoadingSkeleton } from '@/src/components/ui/LoadingSkeleton';
+import { useAuth } from '@/src/lib/auth-context';
 
 export default function SlaBreachesPage() {
+  const { isContractor, loading: authLoading } = useAuth();
   const [breachLogs, setBreachLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [evaluating, setEvaluating] = useState<boolean>(false);
@@ -25,8 +27,24 @@ export default function SlaBreachesPage() {
   };
 
   useEffect(() => {
-    fetchBreaches();
-  }, []);
+    if (isContractor) {
+      fetchBreaches();
+    }
+  }, [isContractor]);
+
+  if (!authLoading && !isContractor) {
+    return (
+      <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-slate-800 space-y-2">
+        <div className="flex items-center gap-2 text-rose-900 font-semibold text-base">
+          <AlertCircle className="h-5 w-5 text-rose-600 shrink-0" />
+          <span>Access Denied — Contractor Operating Mode Required</span>
+        </div>
+        <p className="text-xs text-rose-700">
+          This account belongs to an organization operating in Facility Mode. SLA breach tracking is available only to Contractor and Combined companies.
+        </p>
+      </div>
+    );
+  }
 
   const handleEvaluateNow = async () => {
     setEvaluating(true);

@@ -1,27 +1,19 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/src/lib/auth';
+import { NextResponse } from 'next/server';
+import { withApiSecurity } from '@/src/lib/authWrapper';
 import { createCustomerContract, getContracts } from '@/src/lib/services/contractService';
 
-export async function GET(req: NextRequest) {
-  try {
-    const user = await getCurrentUser(req);
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
+export const GET = withApiSecurity(
+  { realm: 'STAFF', resource: 'invoice', action: 'read', requiredMode: 'contractor' },
+  async (_req) => {
     const contracts = await getContracts();
     return NextResponse.json({ contracts, count: contracts.length });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message ?? 'Failed to fetch contracts' }, { status: 500 });
   }
-}
+);
 
-export async function POST(req: NextRequest) {
-  try {
-    const user = await getCurrentUser(req);
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+export const POST = withApiSecurity(
+  { realm: 'STAFF', resource: 'invoice', action: 'read', requiredMode: 'contractor' },
+  async (req, { user }) => {
+    if (!user) return NextResponse.json({ error: 'UNAUTHORIZED: Active staff session required' }, { status: 401 });
 
     const body = await req.json();
     const contract = await createCustomerContract(user, {
@@ -37,7 +29,5 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ success: true, contract }, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message ?? 'Failed to create customer contract' }, { status: 400 });
   }
-}
+);

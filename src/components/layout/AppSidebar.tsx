@@ -1,11 +1,12 @@
-'use client';
-
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
+import { useSearchParams, useRouter } from 'next/navigation';
+import { useDashboardSubNav, type DashboardSubNavState } from '@/src/lib/dashboard-subnav-context';
 import {
   Activity,
   ArrowRightLeft,
   BarChart3,
+  BookmarkCheck,
   Boxes,
   Building,
   Building2,
@@ -15,20 +16,29 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  CreditCard,
   FileBarChart2,
+  FileCheck2,
+  FileSpreadsheet,
   FileText,
   Handshake,
+  Inbox,
+  Landmark,
   Layers,
   LayoutDashboard,
   LogOut,
   MapPin,
   MessageSquareWarning,
   PackageCheck,
+  PackageMinus,
+  PiggyBank,
   Receipt,
   RotateCcw,
+  Scale,
   Settings,
   ShieldCheck,
   ShoppingCart,
+  SlidersHorizontal,
   TrendingDown,
   Truck,
   Upload,
@@ -96,6 +106,7 @@ export interface AppSidebarProps {
   user: UserSession | AppSidebarUser;
   onLogout: () => void;
   mode?: OperatingMode;
+  activeSubMode?: 'facility' | 'contractor';
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   mobileOpen?: boolean;
@@ -112,6 +123,10 @@ export function canUserAccessNavItem(
 ): boolean {
   // 1. Unauthenticated users cannot access any item
   if (!user) return false;
+
+  // System admin role has full access to all navigation items
+  const roleName = typeof user.role === 'string' ? user.role : user.role?.name;
+  if (roleName === 'Admin') return true;
 
   // 2. If item has no permission requirement, it's public to authenticated staff (e.g. /dashboard)
   if (!item.permission || !item.permission.permissions || item.permission.permissions.length === 0) {
@@ -392,6 +407,39 @@ export const facilityNavigationGroups: NavGroup[] = [
         },
       },
       {
+        name: 'Quotations',
+        href: '/finance/quotes',
+        icon: FileText,
+        permission: {
+          permissions: [
+            { resource: 'invoice', action: 'read' },
+          ],
+          mode: 'any',
+        },
+      },
+      {
+        name: 'Payments',
+        href: '/finance/payments',
+        icon: Receipt,
+        permission: {
+          permissions: [
+            { resource: 'invoice', action: 'read' },
+          ],
+          mode: 'any',
+        },
+      },
+      {
+        name: 'Expenses',
+        href: '/finance/expenses',
+        icon: TrendingDown,
+        permission: {
+          permissions: [
+            { resource: 'invoice', action: 'read' },
+          ],
+          mode: 'any',
+        },
+      },
+      {
         name: 'Financial Reports',
         href: '/reports',
         icon: FileBarChart2,
@@ -401,6 +449,34 @@ export const facilityNavigationGroups: NavGroup[] = [
             { resource: 'invoice', action: 'read' },
           ],
           mode: 'all', // Composite permission: must have BOTH report:read AND invoice:read
+        },
+      },
+    ],
+  },
+  {
+    group: 'Manage',
+    key: 'manage',
+    items: [
+      {
+        name: 'Reports',
+        href: '/reports',
+        icon: BarChart3,
+        permission: {
+          permissions: [
+            { resource: 'report', action: 'read' },
+            { resource: 'audit', action: 'read' },
+          ],
+          mode: 'any',
+        },
+      },
+      {
+        name: 'Settings',
+        href: '/settings',
+        icon: Settings,
+        permission: {
+          permissions: [
+            { resource: 'settings', action: 'manage' },
+          ],
         },
       },
     ],
@@ -469,36 +545,6 @@ export const facilityNavigationGroups: NavGroup[] = [
       },
     ],
   },
-  {
-    group: 'Commercial',
-    key: 'commercial',
-    items: [
-      {
-        name: 'Customers',
-        href: '/customers',
-        icon: Users2,
-        permission: {
-          permissions: [{ resource: 'invoice', action: 'read' }],
-        },
-      },
-      {
-        name: 'Contracts & SLA',
-        href: '/contracts',
-        icon: Handshake,
-        permission: {
-          permissions: [{ resource: 'invoice', action: 'read' }],
-        },
-      },
-      {
-        name: 'SLA Policies',
-        href: '/sla/policies',
-        icon: ShieldCheck,
-        permission: {
-          permissions: [{ resource: 'settings', action: 'manage' }],
-        },
-      },
-    ],
-  },
 ];
 
 export const contractorNavigationGroups: NavGroup[] = [
@@ -514,7 +560,7 @@ export const contractorNavigationGroups: NavGroup[] = [
     ],
   },
   {
-    group: 'Commercial',
+    group: 'Commercial Management',
     key: 'commercial',
     items: [
       {
@@ -526,7 +572,7 @@ export const contractorNavigationGroups: NavGroup[] = [
         },
       },
       {
-        name: 'Contracts & SLA',
+        name: 'Contracts & Rate Cards',
         href: '/contracts',
         icon: Handshake,
         permission: {
@@ -534,9 +580,25 @@ export const contractorNavigationGroups: NavGroup[] = [
         },
       },
       {
-        name: 'Invoicing',
-        href: '/finance/invoices',
-        icon: Receipt,
+        name: 'Quotations',
+        href: '/quotes',
+        icon: FileText,
+        permission: {
+          permissions: [{ resource: 'invoice', action: 'read' }],
+        },
+      },
+      {
+        name: 'SLA Policies',
+        href: '/sla/policies',
+        icon: ShieldCheck,
+        permission: {
+          permissions: [{ resource: 'invoice', action: 'read' }],
+        },
+      },
+      {
+        name: 'SLA Breaches',
+        href: '/sla/breaches',
+        icon: MessageSquareWarning,
         permission: {
           permissions: [{ resource: 'invoice', action: 'read' }],
         },
@@ -544,11 +606,11 @@ export const contractorNavigationGroups: NavGroup[] = [
     ],
   },
   {
-    group: 'Operations',
+    group: 'Service Operations',
     key: 'operations',
     items: [
       {
-        name: 'Work Orders',
+        name: 'Customer Work Orders',
         href: '/work-orders',
         icon: ClipboardList,
         permission: {
@@ -556,11 +618,19 @@ export const contractorNavigationGroups: NavGroup[] = [
         },
       },
       {
-        name: 'Assets',
-        href: '/dashboard/assets',
-        icon: Wrench,
+        name: 'Service Requests',
+        href: '/requests',
+        icon: Inbox,
         permission: {
-          permissions: [{ resource: 'asset', action: 'read' }],
+          permissions: [{ resource: 'work_order', action: 'read' }],
+        },
+      },
+      {
+        name: 'Dispatch & Schedule',
+        href: '/work-orders/calendar',
+        icon: CalendarDays,
+        permission: {
+          permissions: [{ resource: 'work_order', action: 'read' }],
         },
       },
       {
@@ -571,6 +641,112 @@ export const contractorNavigationGroups: NavGroup[] = [
           permissions: [{ resource: 'work_order', action: 'read' }],
         },
       },
+      {
+        name: 'Customer Assets',
+        href: '/dashboard/assets',
+        icon: Wrench,
+        permission: {
+          permissions: [{ resource: 'asset', action: 'read' }],
+        },
+      },
+    ],
+  },
+  {
+    group: 'Commercial Finance',
+    key: 'finance',
+    items: [
+      {
+        name: 'Customer Invoices',
+        href: '/finance/invoices',
+        icon: Receipt,
+        permission: {
+          permissions: [
+            { resource: 'invoice', action: 'read' },
+            { resource: 'invoice', action: 'create' },
+            { resource: 'invoice', action: 'approve' },
+          ],
+          mode: 'any',
+        },
+      },
+      {
+        name: 'Payments & Collections',
+        href: '/finance/payments',
+        icon: CreditCard,
+        permission: {
+          permissions: [{ resource: 'invoice', action: 'read' }],
+        },
+      },
+      {
+        name: 'Commercial Expenses',
+        href: '/finance/expenses',
+        icon: TrendingDown,
+        permission: {
+          permissions: [{ resource: 'invoice', action: 'read' }],
+        },
+      },
+      {
+        name: 'Financial Reports',
+        href: '/reports',
+        icon: FileBarChart2,
+        permission: {
+          permissions: [
+            { resource: 'report', action: 'read' },
+            { resource: 'invoice', action: 'read' },
+          ],
+          mode: 'all',
+        },
+      },
+    ],
+  },
+  {
+    group: 'Inventory & Resources',
+    key: 'inventory',
+    items: [
+      {
+        name: 'Parts',
+        href: '/inventory',
+        icon: Boxes,
+        permission: {
+          permissions: [
+            { resource: 'inventory', action: 'read' },
+            { resource: 'stock', action: 'issue' },
+          ],
+          mode: 'any',
+        },
+      },
+      {
+        name: 'Stores',
+        href: '/inventory/stores',
+        icon: Building,
+        permission: {
+          permissions: [
+            { resource: 'inventory', action: 'read' },
+            { resource: 'stock', action: 'issue' },
+          ],
+          mode: 'any',
+        },
+      },
+      {
+        name: 'Stock Transactions',
+        href: '/inventory/transactions',
+        icon: ArrowRightLeft,
+        permission: {
+          permissions: [
+            { resource: 'inventory', action: 'read' },
+            { resource: 'stock', action: 'issue' },
+            { resource: 'audit', action: 'read' },
+          ],
+          mode: 'any',
+        },
+      },
+      {
+        name: 'Procurement',
+        href: '/procurement',
+        icon: ShoppingCart,
+        permission: {
+          permissions: [{ resource: 'inventory', action: 'read' }],
+        },
+      },
     ],
   },
   {
@@ -578,7 +754,7 @@ export const contractorNavigationGroups: NavGroup[] = [
     key: 'management',
     items: [
       {
-        name: 'Reports',
+        name: 'Commercial Reports',
         href: '/reports',
         icon: BarChart3,
         permission: {
@@ -608,38 +784,11 @@ export const contractorNavigationGroups: NavGroup[] = [
     ],
   },
   {
-    group: 'Supply',
-    key: 'supply',
-    items: [
-      {
-        name: 'Inventory',
-        href: '/inventory',
-        icon: Boxes,
-        permission: {
-          permissions: [
-            { resource: 'inventory', action: 'read' },
-            { resource: 'stock', action: 'issue' },
-          ],
-          mode: 'any',
-        },
-      },
-      {
-        name: 'Procurement',
-        href: '/procurement',
-        icon: ShoppingCart,
-        // Phase 1E: stock:issue removed — mirrors the main Procurement group correction.
-        permission: {
-          permissions: [{ resource: 'inventory', action: 'read' }],
-        },
-      },
-    ],
-  },
-  {
     group: 'System',
     key: 'system',
     items: [
       {
-        name: 'Import',
+        name: 'Data Import',
         href: '/import',
         icon: Upload,
         permission: {
@@ -702,16 +851,16 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   user,
   onLogout,
   mode = 'facility',
+  activeSubMode = 'facility',
   collapsed = false,
   onToggleCollapse,
   mobileOpen = false,
   onCloseMobile,
 }) => {
+  const effectiveMode = mode === 'combined' ? (activeSubMode ?? 'facility') : (mode ?? 'facility');
   const baseGroups =
-    mode === 'contractor'
+    effectiveMode === 'contractor'
       ? contractorNavigationGroups
-      : mode === 'combined'
-      ? combinedNavigationGroups
       : facilityNavigationGroups;
 
   // Filter items in each group by the user's role and permissions
@@ -785,6 +934,77 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     setOpenGroups((prev) => ({ ...prev, [key]: !(prev[key] ?? true) }));
   };
 
+  const { subNavConfig } = useDashboardSubNav();
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const currentWorkspace = searchParams?.get('workspace') ?? 'overview';
+
+  const computedDashboardSubNav = useMemo<DashboardSubNavState | null>(() => {
+    const rawRole = typeof user?.role === 'string' ? user.role : user?.role?.name ?? '';
+
+    if (/planner|dispatcher/i.test(rawRole)) {
+      return {
+        sectionTitle: 'PLANNER WORKBENCHES',
+        navAriaLabel: 'Planner workbenches sub-navigation',
+        activeId: currentWorkspace,
+        onSelect: (id) => router.push(`/dashboard?workspace=${id}`),
+        items: [
+          { id: 'overview', label: 'Planner Overview', icon: LayoutDashboard },
+          { id: 'dispatch', label: 'Dispatch Queue', icon: ClipboardList },
+          { id: 'calendar', label: 'Planning Calendar', icon: CalendarDays },
+          { id: 'technicians', label: 'Technician Workload', icon: Users },
+          { id: 'pm', label: 'Preventive Maintenance', icon: CalendarCheck2 },
+          { id: 'requests', label: 'Request Triage', icon: Inbox },
+        ],
+      };
+    }
+
+    if (/storekeeper|inventory/i.test(rawRole)) {
+      return {
+        sectionTitle: 'INVENTORY WORKSPACES',
+        navAriaLabel: 'Storekeeper workspaces sub-navigation',
+        activeId: currentWorkspace,
+        onSelect: (id) => router.push(`/dashboard?workspace=${id}`),
+        items: [
+          { id: 'overview', label: 'Overview Dashboard', icon: LayoutDashboard },
+          { id: 'stock_management', label: 'Stock Management', icon: Boxes },
+          { id: 'goods_receiving', label: 'Goods Receiving', icon: PackageCheck },
+          { id: 'stock_issues', label: 'Stock Issues', icon: PackageMinus },
+          { id: 'stock_transfers', label: 'Stock Transfers', icon: ArrowRightLeft },
+          { id: 'stock_adjustments', label: 'Stock Adjustments', icon: SlidersHorizontal },
+          { id: 'requisitions', label: 'Requisitions', icon: Inbox },
+          { id: 'reservations', label: 'Stock Reservations', icon: BookmarkCheck },
+          { id: 'suppliers_procurement', label: 'Suppliers & Procurement', icon: Truck },
+          { id: 'reports_analytics', label: 'Reports & Analytics', icon: BarChart3 },
+        ],
+      };
+    }
+
+    if (/finance|cashier|billing/i.test(rawRole)) {
+      return {
+        sectionTitle: 'FINANCE MODULES',
+        navAriaLabel: 'Finance workspaces sub-navigation',
+        activeId: currentWorkspace,
+        onSelect: (id) => router.push(`/dashboard?workspace=${id}`),
+        items: [
+          { id: 'overview', label: 'Financial Overview', icon: LayoutDashboard },
+          { id: 'receivables', label: 'Accounts Receivable', icon: Receipt },
+          { id: 'payables', label: 'Accounts Payable', icon: CreditCard },
+          { id: 'payments', label: 'Payments & Cash', icon: Landmark },
+          { id: 'expenses', label: 'Expenses', icon: ArrowRightLeft },
+          { id: 'budgets', label: 'Budgets', icon: PiggyBank },
+          { id: 'approvals', label: 'Financial Approvals', icon: FileCheck2 },
+          { id: 'reports', label: 'Financial Reports', icon: FileSpreadsheet },
+          { id: 'tax', label: 'Tax & Compliance', icon: Scale },
+        ],
+      };
+    }
+
+    return subNavConfig;
+  }, [user, subNavConfig, currentWorkspace, router]);
+
+  const effectiveSubNav = computedDashboardSubNav ?? subNavConfig;
+
   return (
     <>
       {/* Mobile backdrop */}
@@ -798,7 +1018,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       )}
 
       <aside
-        style={{ width: collapsed ? 64 : 240 }}
+        style={{ width: collapsed ? 64 : 260 }}
         className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-white/10 bg-[#080E29] text-white transition-[width,transform] duration-200 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
@@ -868,26 +1088,110 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       const active = isActive(item.href);
 
                       return (
-                        <Link
-                          key={item.href}
-                          href={item.href}
-                          onClick={onCloseMobile}
-                          title={collapsed ? item.name : undefined}
-                          aria-current={active ? 'page' : undefined}
-                          className={`group relative flex min-h-[36px] items-center gap-3 rounded-md px-2.5 text-[12px] font-medium transition-colors ${
-                            active
-                              ? 'bg-[#FF5B00] text-white font-semibold shadow-md shadow-[#FF5B00]/25'
-                              : 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
-                          } ${collapsed ? 'justify-center px-0' : ''}`}
-                        >
-                          <Icon
-                            aria-hidden="true"
-                            className={`h-4 w-4 shrink-0 ${
-                              active ? 'text-white' : 'text-slate-400 group-hover:text-white'
-                            }`}
-                          />
-                          {!collapsed && <span className="truncate">{item.name}</span>}
-                        </Link>
+                        <React.Fragment key={item.href}>
+                          <Link
+                            href={item.href}
+                            onClick={onCloseMobile}
+                            title={collapsed ? item.name : undefined}
+                            aria-current={active ? 'page' : undefined}
+                            className={`group relative flex min-h-[36px] items-center gap-3 rounded-md px-2.5 text-[12px] font-medium transition-colors ${
+                              active
+                                ? 'bg-[#F97316] text-white font-semibold shadow-md shadow-[#F97316]/25'
+                                : 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                            } ${collapsed ? 'justify-center px-0' : ''}`}
+                          >
+                            <Icon
+                              aria-hidden="true"
+                              className={`h-4 w-4 shrink-0 ${
+                                active ? 'text-white' : 'text-slate-400 group-hover:text-white'
+                              }`}
+                            />
+                            {!collapsed && <span className="truncate">{item.name}</span>}
+                          </Link>
+
+                          {/* Render Dedicated Dashboard Workspace Sub-Navigation Group */}
+                          {item.href === '/dashboard' && effectiveSubNav && effectiveSubNav.items.length > 0 && (
+                            <section aria-label={effectiveSubNav.sectionTitle} className="my-2">
+                              {!collapsed && (
+                                <div className="mb-1 px-2.5">
+                                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#FF5B00]">
+                                    {effectiveSubNav.sectionTitle}
+                                  </span>
+                                </div>
+                              )}
+                              <nav
+                                aria-label={effectiveSubNav.navAriaLabel}
+                                className={`space-y-0.5 ${!collapsed ? 'ml-2 border-l border-white/20 pl-2' : ''}`}
+                              >
+                                {effectiveSubNav.items.map((subItem) => {
+                                  const SubIcon = subItem.icon ?? LayoutDashboard;
+                                  const isActiveSub = effectiveSubNav.activeId === subItem.id;
+                                  const countVal =
+                                    typeof subItem.count === 'number'
+                                      ? subItem.count
+                                      : subItem.badgeVal ?? 0;
+                                  const tooltipText = countVal > 0 ? `${subItem.label} (${countVal})` : subItem.label;
+
+                                  return (
+                                    <button
+                                      key={subItem.id}
+                                      type="button"
+                                      onClick={() => {
+                                        effectiveSubNav.onSelect?.(subItem.id);
+                                        if (onCloseMobile) onCloseMobile();
+                                      }}
+                                      title={collapsed ? tooltipText : undefined}
+                                      aria-current={isActiveSub ? 'page' : undefined}
+                                      className={`group relative flex min-h-[34px] w-full items-center justify-between rounded-md px-2.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+                                        isActiveSub
+                                          ? 'bg-[#FF5B00] text-white font-semibold shadow-md shadow-[#FF5B00]/25'
+                                          : 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                                      } ${collapsed ? 'justify-center px-0' : ''}`}
+                                    >
+                                      <div className="flex items-center gap-2.5 min-w-0">
+                                        <SubIcon
+                                          aria-hidden="true"
+                                          className={`h-3.5 w-3.5 shrink-0 ${
+                                            isActiveSub ? 'text-white' : 'text-slate-400 group-hover:text-white'
+                                          }`}
+                                        />
+                                        {!collapsed && <span className="truncate">{subItem.label}</span>}
+                                      </div>
+
+                                      {!collapsed && countVal > 0 && (
+                                        <span
+                                          className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums shrink-0 ${
+                                            isActiveSub
+                                              ? 'bg-white/20 text-white'
+                                              : subItem.urgent
+                                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                                              : 'bg-white/10 text-slate-300'
+                                          }`}
+                                        >
+                                          {countVal}
+                                        </span>
+                                      )}
+
+                                      {collapsed && countVal > 0 && (
+                                        <span
+                                          className={`absolute top-0.5 right-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[8.5px] font-bold tabular-nums ${
+                                            isActiveSub
+                                              ? 'bg-white text-[#FF5B00]'
+                                              : subItem.urgent
+                                              ? 'bg-rose-500 text-white'
+                                              : 'bg-[#FF5B00] text-white'
+                                          }`}
+                                        >
+                                          {countVal > 99 ? '99+' : countVal}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </nav>
+                            </section>
+                          )}
+                        </React.Fragment>
                       );
                     })}
                   </div>

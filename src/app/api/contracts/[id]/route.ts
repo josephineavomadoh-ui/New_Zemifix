@@ -1,17 +1,14 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/src/lib/auth';
-import { prisma } from '@/src/lib/prisma';
+import { NextResponse } from 'next/server';
+import { withApiSecurity } from '@/src/lib/authWrapper';
 import { createContractRateCard } from '@/src/lib/services/contractService';
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  try {
-    const { id } = await params;
-    const user = await getCurrentUser(req);
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+export const GET = withApiSecurity(
+  { realm: 'STAFF', resource: 'invoice', action: 'read', requiredMode: 'contractor' },
+  async (_req, { tx, params }) => {
+    const { id } = params ?? {};
+    if (!id) return NextResponse.json({ error: 'Contract ID required' }, { status: 400 });
 
-    const contract = await prisma.customerContract.findUnique({
+    const contract = await tx.customerContract.findUnique({
       where: { id },
       include: {
         customer: true,
@@ -26,18 +23,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     }
 
     return NextResponse.json({ contract });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message ?? 'Failed to fetch contract details' }, { status: 500 });
   }
-}
+);
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  try {
-    const { id } = await params;
-    const user = await getCurrentUser(req);
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+export const POST = withApiSecurity(
+  { realm: 'STAFF', resource: 'invoice', action: 'read', requiredMode: 'contractor' },
+  async (req, { user, params }) => {
+    if (!user) return NextResponse.json({ error: 'UNAUTHORIZED: Active staff session required' }, { status: 401 });
+    const { id } = params ?? {};
+    if (!id) return NextResponse.json({ error: 'Contract ID required' }, { status: 400 });
 
     const body = await req.json();
     const rateCard = await createContractRateCard(user, {
@@ -47,7 +41,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     });
 
     return NextResponse.json({ success: true, rateCard }, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message ?? 'Failed to create rate card' }, { status: 400 });
   }
-}
+);

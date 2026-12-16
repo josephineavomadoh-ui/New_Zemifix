@@ -29,7 +29,25 @@ export const GET = withApiSecurity(
     const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
     const soon = new Date(now.getTime() + 48 * 60 * 60 * 1000);
 
-    const openWhere = { ...scope, deletedAt: null, status: { in: [...OPEN_STATUSES] } };
+    const openWhere = { ...scope, status: { in: [...OPEN_STATUSES] } };
+    const branchWhere = user.branchId && user.accessScope !== 'Company' ? { branchId: user.branchId } : {};
+
+    // 0. Query Company Operating Mode
+    const companyRecord = await tx.company.findFirst({
+      select: { modes: true },
+    });
+    const modesObj =
+      companyRecord?.modes && typeof companyRecord.modes === 'object' && !Array.isArray(companyRecord.modes)
+        ? (companyRecord.modes as Record<string, unknown>)
+        : {};
+    const isFacilityEnabled = modesObj.facility === true;
+    const isContractorEnabled = modesObj.contractor === true;
+    const activeMode: 'facility' | 'contractor' | 'combined' =
+      isFacilityEnabled && isContractorEnabled
+        ? 'combined'
+        : isContractorEnabled
+        ? 'contractor'
+        : 'facility';
 
     const [
       backlog,
@@ -61,7 +79,7 @@ export const GET = withApiSecurity(
       }),
       tx.workRequest.count({
         where: {
-          ...scope,
+          ...branchWhere,
           status: { in: ['SUBMITTED', 'UNDER_REVIEW'] },
         },
       }),
@@ -70,13 +88,17 @@ export const GET = withApiSecurity(
         take: 25,
         orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
         include: {
-          asset: { select: { id: true, name: true } },
+          asset: { select: { id: true, name: true, assetTag: true } },
           branch: { select: { id: true, name: true } },
+          customer: { select: { id: true, name: true, customerNumber: true } },
+          site: { select: { id: true, name: true } },
+          contract: { select: { id: true, contractNumber: true } },
+          slaPolicy: { select: { id: true, name: true } },
         },
       }),
       tx.user.findMany({
         where: {
-          ...(scope.branchId ? { branchId: scope.branchId } : {}),
+          ...branchWhere,
           isActive: true,
         },
         select: {
@@ -89,25 +111,25 @@ export const GET = withApiSecurity(
       }),
       tx.workRequest.findMany({
         where: {
-          ...scope,
+          ...branchWhere,
           status: { in: ['SUBMITTED', 'UNDER_REVIEW'] },
         },
         take: 15,
         orderBy: { createdAt: 'desc' },
         include: {
-          asset: { select: { id: true, name: true } },
+          asset: { select: { id: true, name: true, assetTag: true } },
           branch: { select: { id: true, name: true } },
         },
       }),
       tx.maintenancePlan.findMany({
         where: {
-          ...(scope.branchId ? { branchId: scope.branchId } : {}),
+          ...branchWhere,
           status: 'ACTIVE',
         },
         take: 10,
         orderBy: { createdAt: 'desc' },
         include: {
-          asset: { select: { id: true, name: true } },
+          asset: { select: { id: true, name: true, assetTag: true } },
         },
       }),
       tx.workOrder.groupBy({
@@ -168,6 +190,11 @@ export const GET = withApiSecurity(
       maintenanceRequests,
       maintenancePlans,
       priorityDistribution,
+      operatingMode: {
+        facility: isFacilityEnabled,
+        contractor: isContractorEnabled,
+        activeMode,
+      },
     });
   }
 );

@@ -122,6 +122,41 @@ export const GET = withApiSecurity(
       alerts.push({ id: 'approvals', type: 'info', message: `${pendingApprovals.length} invoice(s) awaiting financial approval.` });
     }
 
+    // Query Company Operating Modes with strict fail-closed validation
+    const companyRecord = await tx.company.findFirst({
+      select: { modes: true },
+    });
+
+    if (
+      !companyRecord ||
+      !companyRecord.modes ||
+      typeof companyRecord.modes !== 'object' ||
+      Array.isArray(companyRecord.modes)
+    ) {
+      return NextResponse.json(
+        { error: 'FORBIDDEN: Company operating mode is invalid or unverified.' },
+        { status: 403 }
+      );
+    }
+
+    const modesObj = companyRecord.modes as Record<string, unknown>;
+    const isFacilityEnabled = modesObj.facility === true;
+    const isContractorEnabled = modesObj.contractor === true;
+
+    if (!isFacilityEnabled && !isContractorEnabled) {
+      return NextResponse.json(
+        { error: 'FORBIDDEN: Company operating mode is invalid or unverified.' },
+        { status: 403 }
+      );
+    }
+
+    const activeMode: 'facility' | 'contractor' | 'combined' =
+      isFacilityEnabled && isContractorEnabled
+        ? 'combined'
+        : isContractorEnabled
+        ? 'contractor'
+        : 'facility';
+
     return NextResponse.json({
       outstanding: outstandingCount,
       paid: paidCount,
@@ -145,6 +180,11 @@ export const GET = withApiSecurity(
         { label: 'NHIL (National Health Levy)', rate: 2.5 },
         { label: 'GETFund Levy', rate: 2.5 },
       ],
+      operatingMode: {
+        facility: isFacilityEnabled,
+        contractor: isContractorEnabled,
+        activeMode,
+      },
     });
   }
 );

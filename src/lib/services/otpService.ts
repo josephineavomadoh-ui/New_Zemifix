@@ -73,7 +73,7 @@
  */
 
 import { randomInt } from 'crypto';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../prisma';
 import { hashOtpCode, verifyOtpHash } from '../auth';
 import { DatabaseUnavailableError, isDatabaseConnectionError } from '../db-errors';
@@ -164,11 +164,12 @@ function generatePlainCode(): string {
 export async function checkOtpRateLimit(
   userId: string,
   purpose: OtpPurpose,
+  targetClient: any = prisma
 ): Promise<{ limited: boolean; retryAfterSeconds?: number }> {
   const windowStart = new Date(Date.now() - OTP_WINDOW_MINUTES * 60 * 1000);
 
   try {
-    const count = await prisma.authOtp.count({
+    const count = await targetClient.authOtp.count({
       where: {
         userId,
         purpose,
@@ -203,13 +204,16 @@ export async function checkOtpRateLimit(
  * Returns the new row ID and the plaintext OTP code.
  * The plaintext code must be passed to dispatchOtp() and then discarded.
  */
-export async function createOtpChallenge(params: {
-  userId: string;
-  destination: string;
-  channel: OtpChannel;
-  purpose: OtpPurpose;
-  ipAddress: string | null;
-}): Promise<OtpChallengeResult> {
+export async function createOtpChallenge(
+  params: {
+    userId: string;
+    destination: string;
+    channel: OtpChannel;
+    purpose: OtpPurpose;
+    ipAddress: string | null;
+  },
+  targetClient: any = prisma
+): Promise<OtpChallengeResult> {
   const { userId, destination, channel, purpose, ipAddress } = params;
   const plainCode = generatePlainCode();
   const codeHash = hashOtpCode(plainCode);
@@ -217,7 +221,7 @@ export async function createOtpChallenge(params: {
   const now = new Date();
 
   try {
-    const newRow = await prisma.$transaction(async (tx) => {
+    const newRow = await targetClient.$transaction(async (tx: any) => {
       // Invalidate all existing active challenges for this user + purpose
       await tx.authOtp.updateMany({
         where: {
@@ -275,7 +279,7 @@ export async function createOtpChallenge(params: {
 export async function verifyOtpChallenge(
   otpRecordId: string,
   submittedCode: string,
-  tx: Prisma.TransactionClient,
+  tx: Prisma.TransactionClient | PrismaClient | any,
 ): Promise<VerifyOutcome> {
   const now = new Date();
 
@@ -391,7 +395,7 @@ async function diagnoseFailed(
  */
 export async function updateLastLoginAt(
   userId: string,
-  tx: Prisma.TransactionClient,
+  tx: Prisma.TransactionClient | PrismaClient | any,
 ): Promise<void> {
   try {
     await tx.$executeRaw`

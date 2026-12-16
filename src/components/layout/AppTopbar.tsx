@@ -32,6 +32,9 @@ export interface AppTopbarProps {
   onLogout: () => void;
   /** Optional right-side branch selector dropdown */
   branchSelector?: React.ReactNode;
+  sidebarMode?: 'facility' | 'contractor' | 'combined';
+  activeSubMode?: 'facility' | 'contractor';
+  onToggleSubMode?: (mode: 'facility' | 'contractor') => void;
 }
 
 function useClickOutside(ref: React.RefObject<HTMLElement | null>, handler: () => void) {
@@ -53,6 +56,9 @@ export const AppTopbar: React.FC<AppTopbarProps> = ({
   onMenuToggle,
   onLogout,
   branchSelector,
+  sidebarMode,
+  activeSubMode,
+  onToggleSubMode,
 }) => {
   const [showProfile, setShowProfile] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -106,6 +112,33 @@ export const AppTopbar: React.FC<AppTopbarProps> = ({
 
       {/* ---- Right side ---- */}
       <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
+        {sidebarMode === 'combined' && onToggleSubMode && (
+          <div className="hidden sm:flex items-center rounded-lg bg-slate-100 p-1 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => onToggleSubMode('facility')}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                activeSubMode === 'facility'
+                  ? 'bg-[#0B1336] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Facility
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleSubMode('contractor')}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                activeSubMode === 'contractor'
+                  ? 'bg-[#FF5B00] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Contractor
+            </button>
+          </div>
+        )}
+
         {/* Optional branch selector slot */}
         {branchSelector}
 

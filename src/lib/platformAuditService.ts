@@ -12,9 +12,57 @@ export interface LogPlatformAuditParams {
   outcome?: 'SUCCESS' | 'FAILURE';
   clientIp?: string;
   payload?: any;
+  tx?: any; // Optional active Prisma transaction client
 }
 
 export async function logPlatformAudit(params: LogPlatformAuditParams): Promise<void> {
+  const writeLog = async (client: any) => {
+    const latest = await client.platformAuditLog.findFirst({
+      orderBy: { createdAt: 'desc' },
+      select: { checksum: true },
+    });
+
+    const previousChecksum = latest?.checksum ?? null;
+    const sanitizedPayload = params.payload ? redactSensitiveData(params.payload) : null;
+
+    const canonicalString = JSON.stringify({
+      previousChecksum,
+      platformUserId: params.platformUserId ?? null,
+      tenantId: params.tenantId ?? null,
+      action: params.action,
+      targetResource: params.targetResource,
+      targetResourceId: params.targetResourceId ?? null,
+      outcome: params.outcome ?? 'SUCCESS',
+      payload: sanitizedPayload,
+    });
+
+    const checksum = crypto
+      .createHmac('sha256', AUDIT_HMAC_SECRET)
+      .update(canonicalString)
+      .digest('hex');
+
+    await client.platformAuditLog.create({
+      data: {
+        platformUserId: params.platformUserId ?? null,
+        tenantId: params.tenantId ?? null,
+        action: params.action,
+        targetResource: params.targetResource,
+        targetResourceId: params.targetResourceId ?? null,
+        outcome: params.outcome ?? 'SUCCESS',
+        clientIp: params.clientIp ?? '127.0.0.1',
+        payload: sanitizedPayload,
+        previousChecksum,
+        checksum,
+      },
+    });
+  };
+
+  // If active transaction client is provided, execute within the existing transaction
+  if (params.tx) {
+    await writeLog(params.tx);
+    return;
+  }
+
   let success = false;
   let attempts = 0;
   const maxAttempts = 3;
@@ -23,44 +71,7 @@ export async function logPlatformAudit(params: LogPlatformAuditParams): Promise<
     attempts++;
     try {
       await platformPrisma.$transaction(async (tx) => {
-        const latest = await tx.platformAuditLog.findFirst({
-          orderBy: { createdAt: 'desc' },
-          select: { checksum: true },
-        });
-
-        const previousChecksum = latest?.checksum ?? null;
-        const sanitizedPayload = params.payload ? redactSensitiveData(params.payload) : null;
-
-        const canonicalString = JSON.stringify({
-          previousChecksum,
-          platformUserId: params.platformUserId ?? null,
-          tenantId: params.tenantId ?? null,
-          action: params.action,
-          targetResource: params.targetResource,
-          targetResourceId: params.targetResourceId ?? null,
-          outcome: params.outcome ?? 'SUCCESS',
-          payload: sanitizedPayload,
-        });
-
-        const checksum = crypto
-          .createHmac('sha256', AUDIT_HMAC_SECRET)
-          .update(canonicalString)
-          .digest('hex');
-
-        await tx.platformAuditLog.create({
-          data: {
-            platformUserId: params.platformUserId ?? null,
-            tenantId: params.tenantId ?? null,
-            action: params.action,
-            targetResource: params.targetResource,
-            targetResourceId: params.targetResourceId ?? null,
-            outcome: params.outcome ?? 'SUCCESS',
-            clientIp: params.clientIp ?? '127.0.0.1',
-            payload: sanitizedPayload,
-            previousChecksum,
-            checksum,
-          },
-        });
+        await writeLog(tx);
       }, { isolationLevel: 'Serializable' });
 
       success = true;

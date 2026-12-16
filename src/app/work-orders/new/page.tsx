@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ClipboardList, Check, AlertCircle, Wrench, MapPin, User, Calendar, DollarSign } from 'lucide-react';
 import { PageHeader } from '@/src/components/ui/PageHeader';
+import { SearchableSelect } from '@/src/components/ui/SearchableSelect';
 
 export default function CreateWorkOrderPage() {
   const router = useRouter();
@@ -110,6 +111,26 @@ export default function CreateWorkOrderPage() {
     'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 placeholder-slate-400 shadow-xs transition focus:border-[#FF5B00] focus:outline-none focus:ring-2 focus:ring-[#FF5B00]/20';
   const labelClass = 'block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1';
 
+  const assetOptions = [
+    { value: '', label: 'None (Facility-Wide / General Task)' },
+    ...assets.map((a) => ({ value: a.id, label: a.name, sublabel: a.assetTag ? `Tag: ${a.assetTag}` : undefined })),
+  ];
+
+  const branchOptions = [
+    { value: '', label: 'Select Branch' },
+    ...branches.map((b) => ({ value: b.id, label: b.name, sublabel: b.code ? `Code: ${b.code}` : undefined })),
+  ];
+
+  const locationOptions = [
+    { value: '', label: 'Select Location' },
+    ...locations.map((l) => ({ value: l.id, label: l.name, sublabel: l.code ? `Code: ${l.code}` : undefined })),
+  ];
+
+  const userOptions = [
+    { value: '', label: 'Unassigned (Assign Later)' },
+    ...users.map((u) => ({ value: u.id, label: u.name, sublabel: u.email })),
+  ];
+
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-12">
       <PageHeader
@@ -178,50 +199,32 @@ export default function CreateWorkOrderPage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className={labelClass}>Target Asset / Equipment</label>
-              <select
+              <SearchableSelect
+                options={assetOptions}
                 value={assetId}
-                onChange={(e) => handleAssetChange(e.target.value)}
-                className={inputClass}
-              >
-                <option value="">None (Facility-Wide / General Task)</option>
-                {assets.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} ({a.assetTag})
-                  </option>
-                ))}
-              </select>
+                onChange={handleAssetChange}
+                placeholder="Search assets..."
+              />
             </div>
 
             <div>
               <label className={labelClass}>Operating Branch</label>
-              <select
+              <SearchableSelect
+                options={branchOptions}
                 value={branchId}
-                onChange={(e) => setBranchId(e.target.value)}
-                className={inputClass}
-              >
-                <option value="">Select Branch</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} ({b.code})
-                  </option>
-                ))}
-              </select>
+                onChange={setBranchId}
+                placeholder="Search branch..."
+              />
             </div>
 
             <div>
               <label className={labelClass}>Specific Location / Room</label>
-              <select
+              <SearchableSelect
+                options={locationOptions}
                 value={locationId}
-                onChange={(e) => setLocationId(e.target.value)}
-                className={inputClass}
-              >
-                <option value="">Select Location</option>
-                {locations.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name} ({l.code})
-                  </option>
-                ))}
-              </select>
+                onChange={setLocationId}
+                placeholder="Search location..."
+              />
             </div>
           </div>
         </section>
@@ -272,18 +275,12 @@ export default function CreateWorkOrderPage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className={labelClass}>Assigned Lead Technician</label>
-              <select
+              <SearchableSelect
+                options={userOptions}
                 value={assignedUserId}
-                onChange={(e) => setAssignedUserId(e.target.value)}
-                className={inputClass}
-              >
-                <option value="">Unassigned (Assign Later)</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.email})
-                  </option>
-                ))}
-              </select>
+                onChange={setAssignedUserId}
+                placeholder="Search technician..."
+              />
             </div>
 
             <div>
@@ -308,14 +305,14 @@ export default function CreateWorkOrderPage() {
           </div>
         </section>
 
-        {/* Section 5: Resource Estimates */}
+        {/* Section 5: Estimation & Budget */}
         <section className="space-y-4 pt-2">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#0B1336] border-b border-slate-100 pb-2 flex items-center gap-1.5">
-            <DollarSign className="h-3.5 w-3.5 text-emerald-600" /> 5. Resource & Cost Estimates
+            <DollarSign className="h-3.5 w-3.5 text-emerald-600" /> 5. Labour & Cost Estimates
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className={labelClass}>Estimated Labor Hours</label>
+              <label className={labelClass}>Estimated Duration (Hours)</label>
               <input
                 type="number"
                 step="0.5"
@@ -327,7 +324,7 @@ export default function CreateWorkOrderPage() {
             </div>
 
             <div>
-              <label className={labelClass}>Estimated Cost (GHS)</label>
+              <label className={labelClass}>Estimated Budget Cost (GH₵)</label>
               <input
                 type="number"
                 step="10"
@@ -340,25 +337,24 @@ export default function CreateWorkOrderPage() {
           </div>
         </section>
 
-        {/* Submit Bar */}
+        {/* Actions */}
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
           <Link
             href="/work-orders"
-            className="rounded-lg px-4 py-2 text-sm text-slate-500 hover:text-slate-700 transition-colors"
+            className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
           >
             Cancel
           </Link>
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#FF5B00] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#F95700] disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg bg-[#FF5B00] px-6 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-[#E65200] transition-colors disabled:opacity-50"
           >
+            {loading ? 'Creating Work Order...' : 'Create Work Order'}
             <Check className="h-4 w-4" />
-            {loading ? 'Creating Work Order…' : 'Create Work Order'}
           </button>
         </div>
       </form>
     </div>
   );
 }
-

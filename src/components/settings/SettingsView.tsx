@@ -232,7 +232,23 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const rows = SETTINGS[activeCategory] ?? [];
+  const isFacilityOnly = Boolean(localSettings['mode_facility']) && !Boolean(localSettings['mode_contractor']);
+  const isContractorOnly = !Boolean(localSettings['mode_facility']) && Boolean(localSettings['mode_contractor']);
+  const isCombined = Boolean(localSettings['mode_facility']) && Boolean(localSettings['mode_contractor']);
+
+  const rows = React.useMemo(() => {
+    const raw = SETTINGS[activeCategory] ?? [];
+    if (activeCategory === 'mode') {
+      if (isFacilityOnly) {
+        return raw.filter((r) => r.key === 'mode_facility' || r.key === 'mode_customer_isolation' || r.key === 'mode_billing');
+      }
+      if (isContractorOnly) {
+        return raw.filter((r) => r.key === 'mode_contractor' || r.key === 'mode_customer_isolation' || r.key === 'mode_billing');
+      }
+    }
+    return raw;
+  }, [activeCategory, isFacilityOnly, isContractorOnly, localSettings]);
+
   const activeCat = CATEGORIES.find((c) => c.id === activeCategory);
 
   return (
@@ -299,6 +315,26 @@ export const SettingsView: React.FC = () => {
 
           {/* Settings rows */}
           <div className="divide-y divide-slate-100 px-5">
+            {activeCategory === 'mode' && (
+              <div className="py-4">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <h3 className="text-xs font-bold text-[#0B1336] mb-1">
+                    {isCombined
+                      ? 'Your organization is registered in Combined Mode.'
+                      : isContractorOnly
+                      ? 'Your organization is registered in Contractor Mode.'
+                      : 'Your organization is registered in Facility Mode.'}
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {isCombined
+                      ? 'Your organization can operate both internal facility management and external contractor services. You can switch between these operational contexts.'
+                      : isContractorOnly
+                      ? 'Your organization is configured for external customer and maintenance service operations. Facility-only functionality is not included in your registered operating mode.'
+                      : 'Your organization is configured for internal facility and maintenance operations. Contractor functionality is not included in your registered operating mode.'}
+                  </p>
+                </div>
+              </div>
+            )}
             {rows.map((row) => {
               const val = localSettings[row.key] ?? row.value;
 

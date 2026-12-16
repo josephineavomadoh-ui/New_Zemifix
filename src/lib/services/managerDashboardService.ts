@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
-import type { AuthenticatedUser } from '../auth';
+import { type AuthenticatedUser, hasPermission } from '../auth';
 import { getScopedAssetFilter } from './assetService';
 import { getScopedWorkOrderFilter } from './workOrderService';
 
@@ -50,6 +50,9 @@ export interface OperationalAlert {
   status: string;
   assetName?: string;
   locationName?: string;
+  customerName?: string;
+  customerSiteName?: string;
+  contractNumber?: string;
   plannedEnd?: string;
   createdAt: string;
   href: string;
@@ -91,8 +94,45 @@ export interface RecentActivityItem {
   referenceNumber: string;
 }
 
+export interface OperatingModeMeta {
+  facility: boolean;
+  contractor: boolean;
+  activeMode: 'facility' | 'contractor' | 'combined';
+}
+
+export interface CustomerWorkloadDistributionItem {
+  customerId: string;
+  customerName: string;
+  customerNumber: string;
+  activeCount: number;
+  overdueCount: number;
+  completedCount: number;
+}
+
+export interface ExpiringContractItem {
+  id: string;
+  contractNumber: string;
+  title: string;
+  customerName: string;
+  endDate: string;
+  daysRemaining: number;
+}
+
+export interface ContractorSummaryMetrics {
+  activeCustomersCount: number;
+  activeContractsCount: number;
+  expiringContractsCount: number;
+  activeContractorWosCount: number;
+  overdueContractorWosCount: number;
+  pendingCustomerQuotesCount: number | null;
+  outstandingReceivables: string | null;
+  overdueReceivables: string | null;
+  totalPaidRevenue: string | null;
+}
+
 export interface ManagerDashboardMetrics {
   source: 'database';
+  operatingMode: OperatingModeMeta;
   summary: ManagerWorkOrderSummary;
   workOrders: ManagerWorkOrderSummary;
   technicians: TechnicianWorkload[];
@@ -106,6 +146,9 @@ export interface ManagerDashboardMetrics {
   backlogAgeing: BacklogAgeingSummary;
   slaMetrics: SlaPerformanceSummary;
   recentActivity: RecentActivityItem[];
+  contractorSummary?: ContractorSummaryMetrics;
+  customerWorkloadDistribution?: CustomerWorkloadDistributionItem[];
+  expiringContractsList?: ExpiringContractItem[];
 }
 
 // ─── Helper Functions ───────────────────────────────────────────────────────
@@ -184,6 +227,32 @@ export async function getManagerDashboardMetrics(
   const now = new Date();
   const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
+  // 0. Query Company Operating Mode
+  const companyRecord = await db.company.findFirst({
+    select: { modes: true },
+  });
+
+  const modesObj =
+    companyRecord?.modes && typeof companyRecord.modes === 'object' && !Array.isArray(companyRecord.modes)
+      ? (companyRecord.modes as Record<string, unknown>)
+      : {};
+
+  const isFacilityEnabled = modesObj.facility === true;
+  const isContractorEnabled = modesObj.contractor === true;
+
+  const activeMode: 'facility' | 'contractor' | 'combined' =
+    isFacilityEnabled && isContractorEnabled
+      ? 'combined'
+      : isContractorEnabled
+      ? 'contractor'
+      : 'facility';
+
+  const operatingModeMeta: OperatingModeMeta = {
+    facility: isFacilityEnabled,
+    contractor: isContractorEnabled,
+    activeMode,
+  };
+
   const woScopeWhere = await getScopedWorkOrderFilter(user, db);
 
   const baseWoWhere = { ...woScopeWhere, deletedAt: null };
@@ -208,6 +277,7 @@ export async function getManagerDashboardMetrics(
     pmPlans,
     assetCounts,
     unresolvedWorkOrders,
+    slaTrackedWosCount,
     activeBreachesCount,
     recentWorkOrders,
   ] = await Promise.all([
@@ -253,6 +323,9 @@ export async function getManagerDashboardMetrics(
         createdAt: true,
         asset: { select: { name: true } },
         location: { select: { name: true } },
+        customer: { select: { name: true } },
+        site: { select: { name: true } },
+        contract: { select: { contractNumber: true } },
       },
     }),
 
@@ -275,6 +348,9 @@ export async function getManagerDashboardMetrics(
         createdAt: true,
         asset: { select: { name: true } },
         location: { select: { name: true } },
+        customer: { select: { name: true } },
+        site: { select: { name: true } },
+        contract: { select: { contractNumber: true } },
       },
     }),
 
@@ -293,6 +369,9 @@ export async function getManagerDashboardMetrics(
         createdAt: true,
         asset: { select: { name: true } },
         location: { select: { name: true } },
+        customer: { select: { name: true } },
+        site: { select: { name: true } },
+        contract: { select: { contractNumber: true } },
       },
     }),
 
@@ -451,7 +530,10 @@ export async function getManagerDashboardMetrics(
       select: { createdAt: true },
     }),
 
-    // 15. Active SLA Breaches Count
+    // 15. Tracked SLA Work Orders and Active SLA Breaches Count
+    db.workOrder.count({
+      where: { ...baseWoWhere, slaPolicyId: { not: null } },
+    }),
     db.slaBreachLog.count({
       where: {
         workOrder: { ...baseWoWhere },
@@ -490,8 +572,10 @@ export async function getManagerDashboardMetrics(
   }
 
   // ── Compute SLA Performance ───────────────────────────────────────────────
-  const totalWosCount = woCounts.reduce((sum: number, g: any) => sum + g._count._all, 0) || 1;
-  const complianceRate = Math.max(0, Math.min(100, Math.round(((totalWosCount - activeBreachesCount) / totalWosCount) * 100)));
+  const totalSlaTracked = slaTrackedWosCount > 0 ? slaTrackedWosCount : woCounts.reduce((sum: number, g: any) => sum + g._count._all, 0);
+  const complianceRate = totalSlaTracked > 0
+    ? Math.max(0, Math.min(100, Math.round(((totalSlaTracked - Math.min(activeBreachesCount, totalSlaTracked)) / totalSlaTracked) * 100)))
+    : 100;
 
   // ── Compute Recent Activity ───────────────────────────────────────────────
   const recentActivity: RecentActivityItem[] = recentWorkOrders.map((wo: any) => ({
@@ -549,7 +633,20 @@ export async function getManagerDashboardMetrics(
   const alertMap = new Map<string, OperationalAlert>();
 
   const addAlert = (
-    wo: { id: string; workOrderNumber: string; title: string; status: string; priority: string; plannedEnd?: Date | null; createdAt: Date; asset?: { name: string } | null; location?: { name: string } | null },
+    wo: {
+      id: string;
+      workOrderNumber: string;
+      title: string;
+      status: string;
+      priority: string;
+      plannedEnd?: Date | null;
+      createdAt: Date;
+      asset?: { name: string } | null;
+      location?: { name: string } | null;
+      customer?: { name: string } | null;
+      site?: { name: string } | null;
+      contract?: { contractNumber: string } | null;
+    },
     type: OperationalAlert['type']
   ) => {
     if (!alertMap.has(wo.id)) {
@@ -562,6 +659,9 @@ export async function getManagerDashboardMetrics(
         status: wo.status,
         assetName: wo.asset?.name,
         locationName: wo.location?.name,
+        customerName: wo.customer?.name,
+        customerSiteName: wo.site?.name,
+        contractNumber: wo.contract?.contractNumber,
         plannedEnd: wo.plannedEnd?.toISOString(),
         createdAt: wo.createdAt.toISOString(),
         href: `/work-orders/${wo.id}`,
@@ -613,8 +713,162 @@ export async function getManagerDashboardMetrics(
     unassigned: unassignedCount,
   };
 
+  // ── Contractor summary & customer workload metrics ──────────────────────────
+  let contractorSummary: ContractorSummaryMetrics | undefined = undefined;
+  let customerWorkloadDistribution: CustomerWorkloadDistributionItem[] | undefined = undefined;
+  let expiringContractsList: ExpiringContractItem[] | undefined = undefined;
+
+  if (isContractorEnabled) {
+    const thirtyDaysFromNow = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+    const canReadFinance = hasPermission(user, 'invoice', 'read');
+
+    const [
+      activeCustomersCount,
+      activeContractsCount,
+      expiringContractsCount,
+      expiringContractsRaw,
+      activeContractorWosCount,
+      overdueContractorWosCount,
+      customerWos,
+      pendingQuotesCount,
+      outstandingReceivablesAgg,
+      overdueReceivablesAgg,
+      paidRevenueAgg,
+    ] = await Promise.all([
+      db.customer.count({ where: { isActive: true, deletedAt: null } }),
+      db.customerContract.count({ where: { status: 'ACTIVE', deletedAt: null } }),
+      db.customerContract.count({
+        where: {
+          status: 'ACTIVE',
+          deletedAt: null,
+          endDate: { gte: now, lte: thirtyDaysFromNow },
+        },
+      }),
+      db.customerContract.findMany({
+        where: {
+          status: 'ACTIVE',
+          deletedAt: null,
+          endDate: { gte: now, lte: thirtyDaysFromNow },
+        },
+        take: 5,
+        orderBy: { endDate: 'asc' },
+        select: {
+          id: true,
+          contractNumber: true,
+          title: true,
+          endDate: true,
+          customer: { select: { name: true } },
+        },
+      }),
+      db.workOrder.count({
+        where: {
+          ...baseWoWhere,
+          customerId: { not: null },
+          status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD'] },
+        },
+      }),
+      db.workOrder.count({
+        where: {
+          ...baseWoWhere,
+          customerId: { not: null },
+          status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD'] },
+          plannedEnd: { lt: now },
+        },
+      }),
+      db.workOrder.findMany({
+        where: {
+          ...baseWoWhere,
+          customerId: { not: null },
+        },
+        select: {
+          status: true,
+          plannedEnd: true,
+          customer: { select: { id: true, name: true, customerNumber: true } },
+        },
+      }),
+      canReadFinance ? db.quote.count({ where: { status: 'SENT', deletedAt: null } }) : Promise.resolve(null),
+      canReadFinance
+        ? db.invoice.aggregate({
+            _sum: { balanceDue: true },
+            where: { deletedAt: null, status: { in: ['SENT', 'PARTIALLY_PAID', 'OVERDUE'] } },
+          })
+        : Promise.resolve(null),
+      canReadFinance
+        ? db.invoice.aggregate({
+            _sum: { balanceDue: true },
+            where: {
+              deletedAt: null,
+              status: { in: ['SENT', 'PARTIALLY_PAID', 'OVERDUE'] },
+              dueDate: { lt: now },
+            },
+          })
+        : Promise.resolve(null),
+      canReadFinance
+        ? db.invoice.aggregate({
+            _sum: { paidAmount: true },
+            where: { deletedAt: null },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    contractorSummary = {
+      activeCustomersCount,
+      activeContractsCount,
+      expiringContractsCount,
+      activeContractorWosCount,
+      overdueContractorWosCount,
+      pendingCustomerQuotesCount: pendingQuotesCount,
+      outstandingReceivables: outstandingReceivablesAgg?._sum?.balanceDue?.toString() ?? (canReadFinance ? '0.00' : null),
+      overdueReceivables: overdueReceivablesAgg?._sum?.balanceDue?.toString() ?? (canReadFinance ? '0.00' : null),
+      totalPaidRevenue: paidRevenueAgg?._sum?.paidAmount?.toString() ?? (canReadFinance ? '0.00' : null),
+    };
+
+    expiringContractsList = expiringContractsRaw.map((c: any) => {
+      const days = Math.ceil((new Date(c.endDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+      return {
+        id: c.id,
+        contractNumber: c.contractNumber,
+        title: c.title,
+        customerName: c.customer.name,
+        endDate: new Date(c.endDate).toISOString().split('T')[0],
+        daysRemaining: Math.max(0, days),
+      };
+    });
+
+    const custMap = new Map<string, CustomerWorkloadDistributionItem>();
+    for (const wo of customerWos) {
+      if (!wo.customer) continue;
+      const cId = wo.customer.id;
+      if (!custMap.has(cId)) {
+        custMap.set(cId, {
+          customerId: cId,
+          customerName: wo.customer.name,
+          customerNumber: wo.customer.customerNumber,
+          activeCount: 0,
+          overdueCount: 0,
+          completedCount: 0,
+        });
+      }
+      const item = custMap.get(cId)!;
+      if (['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD'].includes(wo.status)) {
+        item.activeCount++;
+        if (wo.plannedEnd != null && wo.plannedEnd < now) {
+          item.overdueCount++;
+        }
+      } else if (wo.status === 'COMPLETED') {
+        item.completedCount++;
+      }
+    }
+
+    customerWorkloadDistribution = Array.from(custMap.values())
+      .sort((a, b) => b.activeCount - a.activeCount)
+      .slice(0, 5);
+  }
+
   return {
     source: 'database',
+    operatingMode: operatingModeMeta,
     summary: summaryObj,
     workOrders: summaryObj,
     technicians: technicianWorkload,
@@ -622,8 +876,8 @@ export async function getManagerDashboardMetrics(
     pendingApprovals: pendingApprovalItems,
     alerts: operationalAlerts,
     operationalAlerts,
-    pmSummary: pmPlans,
-    maintenancePlans: pmPlans,
+    pmSummary: isFacilityEnabled ? pmPlans : { total: 0, active: 0, overdueCount: 0, dueSoonCount: 0 },
+    maintenancePlans: isFacilityEnabled ? pmPlans : { total: 0, active: 0, overdueCount: 0, dueSoonCount: 0 },
     assetSummary: {
       total: totalAssets,
       down: downAssets,
@@ -636,11 +890,18 @@ export async function getManagerDashboardMetrics(
       days31_60,
       over60,
     },
-    slaMetrics: {
-      totalTracked: totalWosCount,
+    slaMetrics: isContractorEnabled ? {
+      totalTracked: totalSlaTracked,
       activeBreaches: activeBreachesCount,
       complianceRate,
+    } : {
+      totalTracked: 0,
+      activeBreaches: 0,
+      complianceRate: 100,
     },
     recentActivity,
+    contractorSummary,
+    customerWorkloadDistribution,
+    expiringContractsList,
   };
 }

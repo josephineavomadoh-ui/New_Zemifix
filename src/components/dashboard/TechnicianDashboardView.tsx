@@ -94,8 +94,18 @@ export const TechnicianDashboardView: React.FC = () => {
             {schedule.map((wo) => (
               <li key={wo.id} className="flex justify-between items-center py-2">
                 <div>
-                  <span className="font-medium">{wo.workOrderNumber}</span> – {wo.title}
-                  <span className="ml-2 text-sm text-gray-500">({new Date(wo.plannedStart!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{wo.workOrderNumber}</span> – {wo.title}
+                    {wo.customer?.name && (
+                      <span className="inline-flex items-center rounded bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-800 border border-blue-200">
+                        {wo.customer.name} {wo.site?.name ? `(${wo.site.name})` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-sm text-gray-500">
+                    ({new Date(wo.plannedStart!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
+                    {wo.contract?.contractNumber ? ` · Contract: ${wo.contract.contractNumber}` : ''}
+                  </span>
                 </div>
                 <button className="btn btn-sm btn-outline" onClick={() => setSelectedWO(wo)}>
                   Details

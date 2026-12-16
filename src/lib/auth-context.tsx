@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import type { CompanyOperatingMode } from './operatingMode';
 
 export interface UserSession {
   id: string;
@@ -31,6 +32,7 @@ export interface UserSession {
   } | null;
   accessScope: string;
   approvalLimit?: number | null;
+  operatingMode?: CompanyOperatingMode;
 }
 
 export interface LoginResult {
@@ -65,6 +67,10 @@ interface AuthContextType {
   loading: boolean;
   selectedBranch: string;
   setSelectedBranch: (branchName: string) => void;
+  operatingMode?: CompanyOperatingMode;
+  isFacility: boolean;
+  isContractor: boolean;
+  isCombined: boolean;
   login: (email: string, password: string) => Promise<LoginResult>;
   verifyOtp: (code: string) => Promise<VerifyOtpResult>;
   resendOtp: () => Promise<ResendOtpResult>;
@@ -80,6 +86,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [selectedBranch, setSelectedBranch] = useState('Accra Head Office');
   const router = useRouter();
+
+  const operatingMode = user?.operatingMode;
+  const isFacility = user?.operatingMode?.facility === true;
+  const isContractor = user?.operatingMode?.contractor === true;
+  const isCombined = user?.operatingMode?.activeMode === 'combined';
 
   const fetchSession = async () => {
     try {
@@ -246,6 +257,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         selectedBranch,
         setSelectedBranch,
+        operatingMode,
+        isFacility,
+        isContractor,
+        isCombined,
         login,
         verifyOtp,
         resendOtp,

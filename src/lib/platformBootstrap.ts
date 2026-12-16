@@ -35,6 +35,7 @@ export async function platformBootstrapAdmin(
           outcome: 'FAILURE',
           clientIp: params.clientIp || '127.0.0.1',
           payload: { email: emailClean, reason: 'Super Administrator already exists' },
+          tx,
         });
         return { success: false, message: 'Refused: A Platform Super Administrator already exists.' };
       }
@@ -102,6 +103,7 @@ export async function platformBootstrapAdmin(
         outcome: 'SUCCESS',
         clientIp: params.clientIp || '127.0.0.1',
         payload: { email: emailClean, roleCode: 'SUPER_ADMIN' },
+        tx,
       });
 
       return { success: true, message: 'Platform Super Administrator successfully bootstrapped.', adminId: admin.id };

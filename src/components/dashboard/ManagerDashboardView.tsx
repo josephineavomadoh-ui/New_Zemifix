@@ -23,6 +23,12 @@ import {
   Building2,
   Clock3,
   ShieldAlert,
+  Users2,
+  Handshake,
+  Receipt,
+  Filter,
+  Layers,
+  FileText,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAuth } from '@/src/lib/auth-context';
@@ -130,7 +136,7 @@ function HBar({
       {items.map((item) => (
         <div key={item.label}>
           <div className="mb-1 flex items-center justify-between gap-2 text-xs">
-            <span className="text-slate-600">{item.label}</span>
+            <span className="text-slate-600 truncate max-w-[200px]" title={item.label}>{item.label}</span>
             <span className="font-semibold tabular-nums text-[#0B1336]">{item.value}</span>
           </div>
           <div className="h-2 overflow-hidden rounded-full bg-slate-100">
@@ -228,10 +234,19 @@ function AlertRow({ alert }: { alert: Alert }) {
           <StatusPill status={alert.status} />
         </div>
         <p className="mt-0.5 max-w-72 truncate text-[11px] text-slate-600">{alert.title}</p>
-        {alert.assetName && (
+        {(alert.customerName || alert.assetName) && (
           <p className="mt-0.5 text-[10px] text-slate-400">
-            {alert.assetName}
-            {alert.locationName ? ` · ${alert.locationName}` : ''}
+            {alert.customerName ? (
+              <span className="font-semibold text-slate-700">{alert.customerName}</span>
+            ) : (
+              alert.assetName
+            )}
+            {alert.customerSiteName
+              ? ` · ${alert.customerSiteName}`
+              : alert.locationName
+              ? ` · ${alert.locationName}`
+              : ''}
+            {alert.contractNumber ? ` · ${alert.contractNumber}` : ''}
           </p>
         )}
       </div>
@@ -286,6 +301,7 @@ export const ManagerDashboardView: React.FC = () => {
   const [metrics, setMetrics] = useState<ManagerDashboardMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [modeFilter, setModeFilter] = useState<'ALL' | 'FACILITY' | 'CONTRACTOR'>('ALL');
 
   const fetchMetrics = useCallback(async () => {
     setLoading(true);
@@ -337,15 +353,22 @@ export const ManagerDashboardView: React.FC = () => {
     : [];
 
   const backlog = metrics?.backlogAgeing ?? { days0_7: 0, days8_14: 0, days15_30: 0, days31_60: 0, over60: 0 };
-  const totalBacklog = backlog.days0_7 + backlog.days8_14 + backlog.days15_30 + backlog.days31_60 + backlog.over60 || 1;
 
-  const backlogItems = [
-    { label: '0–7 days', value: backlog.days0_7, color: 'bg-emerald-500' },
-    { label: '8–14 days', value: backlog.days8_14, color: 'bg-blue-500' },
-    { label: '15–30 days', value: backlog.days15_30, color: 'bg-amber-500' },
-    { label: '31–60 days', value: backlog.days31_60, color: 'bg-orange-500' },
-    { label: 'Over 60 days (Critical)', value: backlog.over60, color: 'bg-rose-600' },
-  ];
+  const isContractorActive =
+    metrics?.operatingMode?.contractor === true &&
+    (modeFilter === 'ALL' || modeFilter === 'CONTRACTOR');
+
+  const isFacilityActive =
+    metrics?.operatingMode?.facility === true &&
+    (modeFilter === 'ALL' || modeFilter === 'FACILITY');
+
+  const showContractorKpisOnly =
+    metrics?.operatingMode?.activeMode === 'contractor' ||
+    (metrics?.operatingMode?.activeMode === 'combined' && modeFilter === 'CONTRACTOR');
+
+  const showFacilityKpisOnly =
+    metrics?.operatingMode?.activeMode === 'facility' ||
+    (metrics?.operatingMode?.activeMode === 'combined' && modeFilter === 'FACILITY');
 
   return (
     <div className="min-w-0 space-y-6 pb-12">
@@ -357,6 +380,11 @@ export const ManagerDashboardView: React.FC = () => {
             <div className="mb-2 inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#FF5B00]">
               <Activity className="h-4 w-4" />
               {`${roleName} operational workspace`}
+              {metrics?.operatingMode && (
+                <span className="ml-2 rounded bg-white/10 px-2 py-0.5 text-[10px] text-slate-300 font-semibold border border-white/10">
+                  {metrics.operatingMode.activeMode.toUpperCase()} MODE
+                </span>
+              )}
             </div>
             <h1 className="text-2xl font-bold tracking-tight sm:text-3xl text-white">
               Welcome back, {firstName}
@@ -387,19 +415,30 @@ export const ManagerDashboardView: React.FC = () => {
               <ClipboardList className="h-4 w-4" />
               Work Orders
             </Link>
+            {metrics?.operatingMode?.contractor && (
+              <>
+                <Link
+                  href="/customers"
+                  className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/20 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/10"
+                >
+                  <Users2 className="h-4 w-4" />
+                  Customers
+                </Link>
+                <Link
+                  href="/contracts"
+                  className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/20 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/10"
+                >
+                  <Handshake className="h-4 w-4" />
+                  Contracts
+                </Link>
+              </>
+            )}
             <Link
               href="/requests"
               className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/20 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/10"
             >
               <FileWarning className="h-4 w-4" />
               Requests
-            </Link>
-            <Link
-              href="/preventive"
-              className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/20 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/10"
-            >
-              <CalendarClock className="h-4 w-4" />
-              PM Plans
             </Link>
           </div>
         </div>
@@ -412,6 +451,12 @@ export const ManagerDashboardView: React.FC = () => {
               { label: 'Unassigned', value: wo.unassigned, cls: wo.unassigned > 0 ? 'bg-amber-500/20 text-amber-200' : 'bg-white/10 text-white' },
               { label: 'Critical', value: wo.criticalOpen, cls: wo.criticalOpen > 0 ? 'bg-rose-500/20 text-rose-200' : 'bg-white/10 text-white' },
               { label: 'Pending Requests', value: wo.pendingRequests, cls: wo.pendingRequests > 0 ? 'bg-blue-500/20 text-blue-200' : 'bg-white/10 text-white' },
+              ...(metrics.contractorSummary
+                ? [
+                    { label: 'Active Customers', value: metrics.contractorSummary.activeCustomersCount, cls: 'bg-blue-500/20 text-blue-200' },
+                    { label: 'Active Contracts', value: metrics.contractorSummary.activeContractsCount, cls: 'bg-emerald-500/20 text-emerald-200' },
+                  ]
+                : []),
             ].map(({ label, value, cls }) => (
               <span key={label} className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${cls}`}>
                 <span className="tabular-nums">{value}</span>
@@ -421,6 +466,36 @@ export const ManagerDashboardView: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* ── Operating Mode Context Switcher (Combined Mode Only) ──────────────── */}
+      {metrics?.operatingMode?.activeMode === 'combined' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
+          <div className="flex items-center gap-2">
+            <Filter className="h-4 w-4 text-[#FF5B00]" />
+            <span className="text-xs font-bold text-[#0B1336]">Operational View Filter:</span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {[
+              { id: 'ALL', label: 'All Operations' },
+              { id: 'FACILITY', label: 'Facility Internal' },
+              { id: 'CONTRACTOR', label: 'Customer Contractor' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setModeFilter(tab.id as any)}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  modeFilter === tab.id
+                    ? 'bg-[#0B1336] text-white shadow-xs'
+                    : 'text-slate-600 bg-slate-50 hover:bg-slate-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* ── Error banner ─────────────────────────────────────────────────── */}
       {error && (
@@ -448,132 +523,370 @@ export const ManagerDashboardView: React.FC = () => {
       {/* ── KPI row ──────────────────────────────────────────────────────── */}
       {wo && (
         <section aria-label="Operational KPIs" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <KpiCard
-            category="EXECUTION PIPELINE"
-            title="Active Work Orders"
-            href="/work-orders"
-            icon={ClipboardList}
-            tone="navy"
-            value={activeCount}
-            badgeText={`${wo.total} total`}
-            subDetail={`${wo.open} Open · ${wo.inProgress} In progress · ${wo.onHold} On hold`}
-            progressBar={{
-              type: 'segmented',
-              segments: [
-                { label: 'Open', count: wo.open, value: activeCount > 0 ? (wo.open / activeCount) * 100 : 0, color: 'bg-[#FF5B00]' },
-                { label: 'In-Prog', count: wo.inProgress, value: activeCount > 0 ? (wo.inProgress / activeCount) * 100 : 0, color: 'bg-blue-500' },
-                { label: 'On Hold', count: wo.onHold, value: activeCount > 0 ? (wo.onHold / activeCount) * 100 : 0, color: 'bg-amber-500' },
-              ],
-            }}
-            footerText={`${wo.completed} completed`}
-            footerTrend="up"
-          />
+          {showContractorKpisOnly && metrics?.contractorSummary ? (
+            <>
+              <KpiCard
+                category="CLIENT ACCOUNTS"
+                title="Active Customers"
+                href="/customers"
+                icon={Users2}
+                tone="navy"
+                value={metrics.contractorSummary.activeCustomersCount}
+                badgeText="Active accounts"
+                subDetail="Commercial customer accounts"
+                progressBar={{
+                  type: 'single',
+                  value: Math.min(metrics.contractorSummary.activeCustomersCount * 10, 100),
+                  color: 'bg-[#0B1336]',
+                }}
+                footerText="Customer directory"
+                footerTrend="up"
+              />
 
-          <KpiCard
-            category="COMPLIANCE"
-            title="Overdue Work Orders"
-            href="/work-orders"
-            icon={AlertCircle}
-            tone={wo.overdue > 0 ? 'rose' : 'emerald'}
-            value={wo.overdue}
-            badgeText={`${overduePct}% of active`}
-            subDetail="Past planned completion date"
-            progressBar={{
-              type: 'single',
-              value: overduePct,
-              color: wo.overdue > 0 ? 'bg-rose-500' : 'bg-emerald-500',
-            }}
-            footerText={wo.overdue > 0 ? 'Requires dispatch & resolution' : 'All orders on schedule'}
-            footerTrend={wo.overdue > 0 ? 'down' : 'check'}
-          />
+              <KpiCard
+                category="SERVICE AGREEMENTS"
+                title="Active Contracts"
+                href="/contracts"
+                icon={Handshake}
+                tone="emerald"
+                value={metrics.contractorSummary.activeContractsCount}
+                badgeText={`${metrics.contractorSummary.expiringContractsCount} expiring soon`}
+                subDetail="Active customer SLAs & rate cards"
+                progressBar={{
+                  type: 'single',
+                  value: Math.min(metrics.contractorSummary.activeContractsCount * 15, 100),
+                  color: 'bg-emerald-500',
+                }}
+                footerText={`${metrics.contractorSummary.expiringContractsCount} expiring in 30 days`}
+                footerTrend={metrics.contractorSummary.expiringContractsCount > 0 ? 'down' : 'check'}
+              />
 
-          <KpiCard
-            category="TRIAGE"
-            title="Pending Service Requests"
-            href="/requests"
-            icon={Activity}
-            tone={wo.pendingRequests > 0 ? 'amber' : 'navy'}
-            value={wo.pendingRequests}
-            badgeText="Awaiting review"
-            subDetail={wo.pendingRequests > 0 ? `${wo.pendingRequests} request(s) needing triage` : 'No pending requests'}
-            progressBar={{
-              type: 'single',
-              value: wo.pendingRequests > 0 ? Math.min(wo.pendingRequests * 20, 100) : 0,
-              color: wo.pendingRequests > 0 ? 'bg-amber-500' : 'bg-slate-200',
-            }}
-            footerText="Service request queue"
-            footerTrend={wo.pendingRequests > 0 ? 'up' : 'check'}
-          />
+              <KpiCard
+                category="CONTRACT RENEWALS"
+                title="Expiring Contracts (30d)"
+                href="/contracts"
+                icon={AlertCircle}
+                tone={metrics.contractorSummary.expiringContractsCount > 0 ? 'rose' : 'emerald'}
+                value={metrics.contractorSummary.expiringContractsCount}
+                badgeText="Contracts expiring soon"
+                subDetail="Requires renewal review"
+                progressBar={{
+                  type: 'single',
+                  value: metrics.contractorSummary.expiringContractsCount > 0 ? Math.min(metrics.contractorSummary.expiringContractsCount * 25, 100) : 0,
+                  color: metrics.contractorSummary.expiringContractsCount > 0 ? 'bg-rose-500' : 'bg-emerald-500',
+                }}
+                footerText={metrics.contractorSummary.expiringContractsCount > 0 ? 'Review & renew agreements' : 'All contracts up to date'}
+                footerTrend={metrics.contractorSummary.expiringContractsCount > 0 ? 'down' : 'check'}
+              />
 
-          <KpiCard
-            category="CRITICAL OPERATIONS"
-            title="Critical / Urgent Open"
-            href="/work-orders"
-            icon={AlertTriangle}
-            tone={wo.criticalOpen > 0 ? 'rose' : 'emerald'}
-            value={wo.criticalOpen}
-            badgeText="Critical or Urgent priority"
-            subDetail="Open WOs requiring immediate attention"
-            progressBar={{
-              type: 'single',
-              value: wo.criticalOpen > 0 ? Math.min(wo.criticalOpen * 15, 100) : 0,
-              color: wo.criticalOpen > 0 ? 'bg-rose-500' : 'bg-emerald-500',
-            }}
-            footerText={wo.criticalOpen > 0 ? 'Escalate immediately' : 'No critical work orders open'}
-            footerTrend={wo.criticalOpen > 0 ? 'down' : 'check'}
-          />
+              <KpiCard
+                category="CUSTOMER PIPELINE"
+                title="Active Customer Work Orders"
+                href="/work-orders"
+                icon={ClipboardList}
+                tone="navy"
+                value={metrics.contractorSummary.activeContractorWosCount}
+                badgeText={`${metrics.contractorSummary.overdueContractorWosCount} overdue`}
+                subDetail="Customer job executions"
+                progressBar={{
+                  type: 'single',
+                  value: Math.min(metrics.contractorSummary.activeContractorWosCount * 10, 100),
+                  color: 'bg-blue-500',
+                }}
+                footerText="Customer work queue"
+                footerTrend="up"
+              />
 
-          <KpiCard
-            category="ASSIGNMENT GAP"
-            title="Unassigned Work Orders"
-            href="/work-orders"
-            icon={UserCheck}
-            tone={wo.unassigned > 0 ? 'amber' : 'emerald'}
-            value={wo.unassigned}
-            badgeText="Open, no technician assigned"
-            subDetail="Requires dispatch assignment"
-            progressBar={{
-              type: 'single',
-              value: wo.unassigned > 0 ? Math.min(wo.unassigned * 20, 100) : 0,
-              color: wo.unassigned > 0 ? 'bg-amber-500' : 'bg-emerald-500',
-            }}
-            footerText={wo.unassigned > 0 ? 'Assign technician to proceed' : 'All open orders assigned'}
-            footerTrend={wo.unassigned > 0 ? 'down' : 'check'}
-          />
+              <KpiCard
+                category="CUSTOMER COMPLIANCE"
+                title="Overdue Customer Work Orders"
+                href="/work-orders"
+                icon={AlertCircle}
+                tone={metrics.contractorSummary.overdueContractorWosCount > 0 ? 'rose' : 'emerald'}
+                value={metrics.contractorSummary.overdueContractorWosCount}
+                badgeText="Past SLA deadline"
+                subDetail="Customer SLA breach risk"
+                progressBar={{
+                  type: 'single',
+                  value: metrics.contractorSummary.overdueContractorWosCount > 0 ? Math.min(metrics.contractorSummary.overdueContractorWosCount * 20, 100) : 0,
+                  color: metrics.contractorSummary.overdueContractorWosCount > 0 ? 'bg-rose-500' : 'bg-emerald-500',
+                }}
+                footerText={metrics.contractorSummary.overdueContractorWosCount > 0 ? 'Requires priority dispatch' : 'All customer jobs on time'}
+                footerTrend={metrics.contractorSummary.overdueContractorWosCount > 0 ? 'down' : 'check'}
+              />
 
-          <KpiCard
-            category="PREVENTIVE MAINTENANCE"
-            title="PM Plans Active"
-            href="/preventive"
-            icon={CalendarClock}
-            tone={
-              metrics?.maintenancePlans.overdueCount ?? 0 > 0
-                ? 'rose'
-                : metrics?.maintenancePlans.dueSoonCount ?? 0 > 0
-                  ? 'amber'
-                  : 'emerald'
-            }
-            value={metrics?.maintenancePlans.active ?? 0}
-            badgeText={`${metrics?.maintenancePlans.total ?? 0} total plans`}
-            subDetail={`${metrics?.maintenancePlans.overdueCount ?? 0} overdue · ${metrics?.maintenancePlans.dueSoonCount ?? 0} due within 7 days`}
-            progressBar={{
-              type: 'single',
-              value:
-                metrics?.maintenancePlans.total ?? 0 > 0
-                  ? Math.round(((metrics?.maintenancePlans.active ?? 0) / (metrics?.maintenancePlans.total ?? 1)) * 100)
-                  : 0,
-              color: 'bg-[#0B1336]',
-            }}
-            footerText="Open maintenance schedule"
-            footerTrend="check"
-          />
+              <KpiCard
+                category="COMMERCIAL RECEIVABLES"
+                title="Outstanding Receivables"
+                href="/finance/invoices"
+                icon={Receipt}
+                tone={metrics.contractorSummary.outstandingReceivables !== null ? 'amber' : 'navy'}
+                value={metrics.contractorSummary.outstandingReceivables !== null ? `GHS ${metrics.contractorSummary.outstandingReceivables}` : '—'}
+                badgeText={metrics.contractorSummary.overdueReceivables !== null ? `GHS ${metrics.contractorSummary.overdueReceivables} overdue` : 'Restricted'}
+                subDetail="Uncollected customer invoices"
+                progressBar={{
+                  type: 'single',
+                  value: 70,
+                  color: 'bg-amber-500',
+                }}
+                footerText={metrics.contractorSummary.pendingCustomerQuotesCount !== null ? `${metrics.contractorSummary.pendingCustomerQuotesCount} pending quotes` : 'Invoicing & Collections'}
+                footerTrend="up"
+              />
+            </>
+          ) : showFacilityKpisOnly ? (
+            <>
+              <KpiCard
+                category="EXECUTION PIPELINE"
+                title="Active Work Orders"
+                href="/work-orders"
+                icon={ClipboardList}
+                tone="navy"
+                value={activeCount}
+                badgeText={`${wo.total} total`}
+                subDetail={`${wo.open} Open · ${wo.inProgress} In progress · ${wo.onHold} On hold`}
+                progressBar={{
+                  type: 'segmented',
+                  segments: [
+                    { label: 'Open', count: wo.open, value: activeCount > 0 ? (wo.open / activeCount) * 100 : 0, color: 'bg-[#FF5B00]' },
+                    { label: 'In-Prog', count: wo.inProgress, value: activeCount > 0 ? (wo.inProgress / activeCount) * 100 : 0, color: 'bg-blue-500' },
+                    { label: 'On Hold', count: wo.onHold, value: activeCount > 0 ? (wo.onHold / activeCount) * 100 : 0, color: 'bg-amber-500' },
+                  ],
+                }}
+                footerText={`${wo.completed} completed`}
+                footerTrend="up"
+              />
+
+              <KpiCard
+                category="COMPLIANCE"
+                title="Overdue Work Orders"
+                href="/work-orders"
+                icon={AlertCircle}
+                tone={wo.overdue > 0 ? 'rose' : 'emerald'}
+                value={wo.overdue}
+                badgeText={`${overduePct}% of active`}
+                subDetail="Past planned completion date"
+                progressBar={{
+                  type: 'single',
+                  value: overduePct,
+                  color: wo.overdue > 0 ? 'bg-rose-500' : 'bg-emerald-500',
+                }}
+                footerText={wo.overdue > 0 ? 'Requires dispatch & resolution' : 'All orders on schedule'}
+                footerTrend={wo.overdue > 0 ? 'down' : 'check'}
+              />
+
+              <KpiCard
+                category="TRIAGE"
+                title="Pending Service Requests"
+                href="/requests"
+                icon={Activity}
+                tone={wo.pendingRequests > 0 ? 'amber' : 'navy'}
+                value={wo.pendingRequests}
+                badgeText="Awaiting review"
+                subDetail={wo.pendingRequests > 0 ? `${wo.pendingRequests} request(s) needing triage` : 'No pending requests'}
+                progressBar={{
+                  type: 'single',
+                  value: wo.pendingRequests > 0 ? Math.min(wo.pendingRequests * 20, 100) : 0,
+                  color: wo.pendingRequests > 0 ? 'bg-amber-500' : 'bg-slate-200',
+                }}
+                footerText="Service request queue"
+                footerTrend={wo.pendingRequests > 0 ? 'up' : 'check'}
+              />
+
+              <KpiCard
+                category="CRITICAL OPERATIONS"
+                title="Critical / Urgent Open"
+                href="/work-orders"
+                icon={AlertTriangle}
+                tone={wo.criticalOpen > 0 ? 'rose' : 'emerald'}
+                value={wo.criticalOpen}
+                badgeText="Critical or Urgent priority"
+                subDetail="Open WOs requiring immediate attention"
+                progressBar={{
+                  type: 'single',
+                  value: wo.criticalOpen > 0 ? Math.min(wo.criticalOpen * 15, 100) : 0,
+                  color: wo.criticalOpen > 0 ? 'bg-rose-500' : 'bg-emerald-500',
+                }}
+                footerText={wo.criticalOpen > 0 ? 'Escalate immediately' : 'No critical work orders open'}
+                footerTrend={wo.criticalOpen > 0 ? 'down' : 'check'}
+              />
+
+              <KpiCard
+                category="ASSIGNMENT GAP"
+                title="Unassigned Work Orders"
+                href="/work-orders"
+                icon={UserCheck}
+                tone={wo.unassigned > 0 ? 'amber' : 'emerald'}
+                value={wo.unassigned}
+                badgeText="Open, no technician assigned"
+                subDetail="Requires dispatch assignment"
+                progressBar={{
+                  type: 'single',
+                  value: wo.unassigned > 0 ? Math.min(wo.unassigned * 20, 100) : 0,
+                  color: wo.unassigned > 0 ? 'bg-amber-500' : 'bg-emerald-500',
+                }}
+                footerText={wo.unassigned > 0 ? 'Assign technician to proceed' : 'All open orders assigned'}
+                footerTrend={wo.unassigned > 0 ? 'down' : 'check'}
+              />
+
+              <KpiCard
+                category="PREVENTIVE MAINTENANCE"
+                title="PM Plans Active"
+                href="/preventive"
+                icon={CalendarClock}
+                tone={
+                  metrics?.maintenancePlans.overdueCount ?? 0 > 0
+                    ? 'rose'
+                    : metrics?.maintenancePlans.dueSoonCount ?? 0 > 0
+                      ? 'amber'
+                      : 'emerald'
+                }
+                value={metrics?.maintenancePlans.active ?? 0}
+                badgeText={`${metrics?.maintenancePlans.total ?? 0} total plans`}
+                subDetail={`${metrics?.maintenancePlans.overdueCount ?? 0} overdue · ${metrics?.maintenancePlans.dueSoonCount ?? 0} due within 7 days`}
+                progressBar={{
+                  type: 'single',
+                  value:
+                    metrics?.maintenancePlans.total ?? 0 > 0
+                      ? Math.round(((metrics?.maintenancePlans.active ?? 0) / (metrics?.maintenancePlans.total ?? 1)) * 100)
+                      : 0,
+                  color: 'bg-[#0B1336]',
+                }}
+                footerText="Open maintenance schedule"
+                footerTrend="check"
+              />
+            </>
+          ) : (
+            /* Combined Mode ALL Filter (Balanced 6 Cards) */
+            <>
+              <KpiCard
+                category="EXECUTION PIPELINE"
+                title="Active Work Orders"
+                href="/work-orders"
+                icon={ClipboardList}
+                tone="navy"
+                value={activeCount}
+                badgeText={`${wo.total} total`}
+                subDetail={`${wo.open} Open · ${wo.inProgress} In progress`}
+                progressBar={{
+                  type: 'single',
+                  value: Math.min(activeCount * 10, 100),
+                  color: 'bg-blue-500',
+                }}
+                footerText={`${wo.completed} completed`}
+                footerTrend="up"
+              />
+
+              <KpiCard
+                category="COMPLIANCE"
+                title="Overdue Work Orders"
+                href="/work-orders"
+                icon={AlertCircle}
+                tone={wo.overdue > 0 ? 'rose' : 'emerald'}
+                value={wo.overdue}
+                badgeText={`${overduePct}% of active`}
+                subDetail="Past planned completion date"
+                progressBar={{
+                  type: 'single',
+                  value: overduePct,
+                  color: wo.overdue > 0 ? 'bg-rose-500' : 'bg-emerald-500',
+                }}
+                footerText={wo.overdue > 0 ? 'Requires dispatch & resolution' : 'All orders on schedule'}
+                footerTrend={wo.overdue > 0 ? 'down' : 'check'}
+              />
+
+              {metrics?.contractorSummary && (
+                <>
+                  <KpiCard
+                    category="CLIENT ACCOUNTS"
+                    title="Active Customers"
+                    href="/customers"
+                    icon={Users2}
+                    tone="navy"
+                    value={metrics.contractorSummary.activeCustomersCount}
+                    badgeText="Active accounts"
+                    subDetail="Commercial customer accounts"
+                    progressBar={{
+                      type: 'single',
+                      value: Math.min(metrics.contractorSummary.activeCustomersCount * 10, 100),
+                      color: 'bg-[#0B1336]',
+                    }}
+                    footerText="Customer directory"
+                    footerTrend="up"
+                  />
+
+                  <KpiCard
+                    category="SERVICE AGREEMENTS"
+                    title="Active Contracts"
+                    href="/contracts"
+                    icon={Handshake}
+                    tone="emerald"
+                    value={metrics.contractorSummary.activeContractsCount}
+                    badgeText={`${metrics.contractorSummary.expiringContractsCount} expiring soon`}
+                    subDetail="Active customer SLAs & rate cards"
+                    progressBar={{
+                      type: 'single',
+                      value: Math.min(metrics.contractorSummary.activeContractsCount * 15, 100),
+                      color: 'bg-emerald-500',
+                    }}
+                    footerText={`${metrics.contractorSummary.expiringContractsCount} expiring in 30 days`}
+                    footerTrend={metrics.contractorSummary.expiringContractsCount > 0 ? 'down' : 'check'}
+                  />
+                </>
+              )}
+
+              <KpiCard
+                category="CRITICAL OPERATIONS"
+                title="Critical / Urgent Open"
+                href="/work-orders"
+                icon={AlertTriangle}
+                tone={wo.criticalOpen > 0 ? 'rose' : 'emerald'}
+                value={wo.criticalOpen}
+                badgeText="Critical or Urgent priority"
+                subDetail="Open WOs requiring immediate attention"
+                progressBar={{
+                  type: 'single',
+                  value: wo.criticalOpen > 0 ? Math.min(wo.criticalOpen * 15, 100) : 0,
+                  color: wo.criticalOpen > 0 ? 'bg-rose-500' : 'bg-emerald-500',
+                }}
+                footerText={wo.criticalOpen > 0 ? 'Escalate immediately' : 'No critical work orders open'}
+                footerTrend={wo.criticalOpen > 0 ? 'down' : 'check'}
+              />
+
+              <KpiCard
+                category="PREVENTIVE MAINTENANCE"
+                title="PM Plans Active"
+                href="/preventive"
+                icon={CalendarClock}
+                tone={
+                  metrics?.maintenancePlans.overdueCount ?? 0 > 0
+                    ? 'rose'
+                    : metrics?.maintenancePlans.dueSoonCount ?? 0 > 0
+                      ? 'amber'
+                      : 'emerald'
+                }
+                value={metrics?.maintenancePlans.active ?? 0}
+                badgeText={`${metrics?.maintenancePlans.total ?? 0} total plans`}
+                subDetail={`${metrics?.maintenancePlans.overdueCount ?? 0} overdue · ${metrics?.maintenancePlans.dueSoonCount ?? 0} due within 7 days`}
+                progressBar={{
+                  type: 'single',
+                  value:
+                    metrics?.maintenancePlans.total ?? 0 > 0
+                      ? Math.round(((metrics?.maintenancePlans.active ?? 0) / (metrics?.maintenancePlans.total ?? 1)) * 100)
+                      : 0,
+                  color: 'bg-[#0B1336]',
+                }}
+                footerText="Open maintenance schedule"
+                footerTrend="check"
+              />
+            </>
+          )}
         </section>
       )}
 
       {/* ── Main content grid ─────────────────────────────────────────────── */}
       {metrics && (
         <div className="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-5">
-          {/* Left column: Alerts + Approvals + Backlog Ageing */}
+          {/* Left column: Alerts + Approvals + Backlog Ageing + Contractor Panels */}
           <div className="min-w-0 space-y-6 xl:col-span-3">
             {/* Operational alerts */}
             <Panel>
@@ -599,6 +912,72 @@ export const ManagerDashboardView: React.FC = () => {
                 </div>
               )}
             </Panel>
+
+            {/* Contractor Panel 1: Customer Workload Distribution */}
+            {isContractorActive && metrics.customerWorkloadDistribution && metrics.customerWorkloadDistribution.length > 0 && (
+              <Panel>
+                <PanelHeader
+                  title="Top Customer Workload Distribution"
+                  detail="Active work orders grouped by customer account"
+                  href="/customers"
+                  linkLabel="View Customers"
+                />
+                <div className="p-6 space-y-4">
+                  <HBar
+                    items={metrics.customerWorkloadDistribution.map((c) => ({
+                      label: `${c.customerName} (${c.customerNumber})`,
+                      value: c.activeCount,
+                      color: c.overdueCount > 0 ? 'bg-amber-500' : 'bg-blue-500',
+                    }))}
+                  />
+                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 text-center text-xs border-t border-slate-100 pt-3">
+                    {metrics.customerWorkloadDistribution.slice(0, 3).map((c) => (
+                      <div key={c.customerId} className="rounded-lg bg-slate-50 p-2.5">
+                        <p className="font-bold text-[#0B1336] truncate">{c.customerName}</p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          {c.activeCount} active ·{' '}
+                          <span className={c.overdueCount > 0 ? 'text-rose-600 font-semibold' : ''}>
+                            {c.overdueCount} overdue
+                          </span>
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </Panel>
+            )}
+
+            {/* Contractor Panel 2: Expiring Contracts List */}
+            {isContractorActive && metrics.expiringContractsList && metrics.expiringContractsList.length > 0 && (
+              <Panel>
+                <PanelHeader
+                  title="Contracts Approaching Expiry"
+                  detail="Active customer contracts expiring within 30 days"
+                  href="/contracts"
+                  linkLabel="Manage Contracts"
+                />
+                <div className="divide-y divide-slate-50">
+                  {metrics.expiringContractsList.map((cnt) => (
+                    <div key={cnt.id} className="flex flex-wrap items-center justify-between p-4 text-xs gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 font-semibold text-[#0B1336]">
+                          <span>{cnt.contractNumber}</span>
+                          <span className="text-slate-400">·</span>
+                          <span className="text-slate-700">{cnt.customerName}</span>
+                        </div>
+                        <p className="text-slate-500 text-[11px] mt-0.5">{cnt.title}</p>
+                      </div>
+                      <div className="text-right">
+                        <span className="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-800">
+                          {cnt.daysRemaining} days left
+                        </span>
+                        <p className="text-[10px] text-slate-400 mt-0.5">Ends {cnt.endDate}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Panel>
+            )}
 
             {/* Backlog Ageing Analysis */}
             <Panel>
@@ -651,8 +1030,46 @@ export const ManagerDashboardView: React.FC = () => {
             </Panel>
           </div>
 
-          {/* Right column: Status chart + SLA Performance + Technician workload + Asset + Recent Activity */}
+          {/* Right column: Commercial + Status chart + SLA Performance + Tech workload + Asset + Recent Activity */}
           <div className="min-w-0 space-y-6 xl:col-span-2">
+            {/* Commercial Billing Summary Panel */}
+            {isContractorActive && metrics.contractorSummary && metrics.contractorSummary.outstandingReceivables !== null && (
+              <Panel>
+                <PanelHeader
+                  title="Commercial Billing Summary"
+                  detail="Receivables & revenue indicators"
+                  href="/finance/invoices"
+                  linkLabel="Invoices"
+                />
+                <div className="p-5 grid grid-cols-2 gap-3 text-xs">
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <p className="text-slate-500 text-[11px]">Outstanding Receivables</p>
+                    <p className="text-sm font-bold text-[#0B1336] mt-1 tabular-nums">
+                      GHS {metrics.contractorSummary.outstandingReceivables}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-rose-50 p-3">
+                    <p className="text-rose-700 text-[11px]">Overdue Receivables</p>
+                    <p className="text-sm font-bold text-rose-800 mt-1 tabular-nums">
+                      GHS {metrics.contractorSummary.overdueReceivables}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-emerald-50 p-3">
+                    <p className="text-emerald-700 text-[11px]">Collected Revenue</p>
+                    <p className="text-sm font-bold text-emerald-800 mt-1 tabular-nums">
+                      GHS {metrics.contractorSummary.totalPaidRevenue}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-amber-50 p-3">
+                    <p className="text-amber-800 text-[11px]">Pending Customer Quotes</p>
+                    <p className="text-sm font-bold text-amber-900 mt-1 tabular-nums">
+                      {metrics.contractorSummary.pendingCustomerQuotesCount ?? 0}
+                    </p>
+                  </div>
+                </div>
+              </Panel>
+            )}
+
             {/* SLA Performance */}
             <Panel>
               <PanelHeader title="SLA Compliance Performance" />
@@ -795,6 +1212,12 @@ export const ManagerDashboardView: React.FC = () => {
               <div className="grid grid-cols-2 gap-2.5 p-6">
                 {[
                   { href: '/work-orders', icon: ClipboardList, label: 'Work Orders' },
+                  ...(metrics.operatingMode?.contractor
+                    ? [
+                        { href: '/customers', icon: Users2, label: 'Customers' },
+                        { href: '/contracts', icon: Handshake, label: 'Contracts' },
+                      ]
+                    : []),
                   { href: '/requests', icon: FileWarning, label: 'Service Requests' },
                   { href: '/preventive', icon: CalendarClock, label: 'PM Plans' },
                   { href: '/assets', icon: Gauge, label: 'Assets' },

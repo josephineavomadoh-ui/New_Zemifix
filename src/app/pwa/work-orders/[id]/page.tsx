@@ -629,6 +629,35 @@ export default function PwaWorkOrderWorkspacePage({ params }: { params: Promise<
           )}
         </div>
 
+        {/* ── Customer Account & Contract Banner (Contractor Mode) ── */}
+        {(wo.customer?.name || wo.customerName) && (
+          <div className="bg-blue-50/80 border border-blue-200 rounded-xl p-4 space-y-2 shadow-sm">
+            <div className="flex items-center justify-between flex-wrap gap-1">
+              <span className="text-[10px] font-bold text-blue-900 uppercase tracking-wider">
+                Customer Account & Contract
+              </span>
+              {(wo.contract?.contractNumber || wo.contractNumber) && (
+                <span className="font-mono text-[10px] font-bold text-blue-900 bg-blue-100 border border-blue-300 px-2 py-0.5 rounded">
+                  Contract: {wo.contract?.contractNumber ?? wo.contractNumber}
+                </span>
+              )}
+            </div>
+            <h2 className="text-sm font-bold text-blue-950">
+              {wo.customer?.name ?? wo.customerName} {(wo.customer?.customerNumber || wo.customerCode) ? `(${wo.customer?.customerNumber ?? wo.customerCode})` : ''}
+            </h2>
+            {(wo.site?.name || wo.siteName) && (
+              <p className="text-xs text-blue-900">
+                Site: <span className="font-semibold">{wo.site?.name ?? wo.siteName}</span>
+              </p>
+            )}
+            {(wo.slaPolicy?.name || wo.slaPolicyName) && (
+              <p className="text-xs text-blue-800 border-t border-blue-200/60 pt-1.5 mt-1.5">
+                SLA Policy: <span className="font-semibold">{wo.slaPolicy?.name ?? wo.slaPolicyName}</span>
+              </p>
+            )}
+          </div>
+        )}
+
         {/* ── 1. Asset Information Section ── */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-sm">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[#0B1336] flex items-center gap-1.5">
