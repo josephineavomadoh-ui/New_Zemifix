@@ -857,6 +857,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   mobileOpen = false,
   onCloseMobile,
 }) => {
+  const isCollapsed = collapsed && !mobileOpen;
+
   const effectiveMode = mode === 'combined' ? (activeSubMode ?? 'facility') : (mode ?? 'facility');
   const baseGroups =
     effectiveMode === 'contractor'
@@ -1018,8 +1020,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       )}
 
       <aside
-        style={{ width: collapsed ? 64 : 260 }}
-        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-white/10 bg-[#080E29] text-white transition-[width,transform] duration-200 ${
+        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-white/10 bg-[#080E29] text-white transition-[width,transform] duration-200 w-[min(86vw,300px)] ${
+          isCollapsed ? 'lg:w-16' : 'lg:w-[260px]'
+        } ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -1029,15 +1032,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             href="/dashboard"
             onClick={onCloseMobile}
             aria-label="ZemiFix dashboard"
-            className={`flex items-center ${collapsed ? 'mx-auto' : 'min-w-0'}`}
+            className={`flex items-center ${isCollapsed ? 'mx-auto' : 'min-w-0'}`}
           >
             <ZemifixLogo
-              variant={collapsed ? 'icon-only' : 'full'}
+              variant={isCollapsed ? 'icon-only' : 'full'}
               size="md"
               theme="light"
             />
           </Link>
-          {!collapsed && onToggleCollapse && (
+          {!isCollapsed && onToggleCollapse && (
             <button
               type="button"
               onClick={onToggleCollapse}
@@ -1061,7 +1064,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             return (
               <section key={group.key} aria-label={group.group} className="mb-4">
                 {/* Group label / toggle */}
-                {!collapsed && (
+                {!isCollapsed && (
                   <button
                     type="button"
                     onClick={() => !isSingleItem && toggleGroup(group.key)}
@@ -1081,7 +1084,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 )}
 
                 {/* Nav items */}
-                {(isSingleItem || isOpen || collapsed) && (
+                {(isSingleItem || isOpen || isCollapsed) && (
                   <div className="space-y-0.5">
                     {group.items.map((item) => {
                       const Icon = item.icon;
@@ -1092,13 +1095,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                           <Link
                             href={item.href}
                             onClick={onCloseMobile}
-                            title={collapsed ? item.name : undefined}
+                            title={isCollapsed ? item.name : undefined}
                             aria-current={active ? 'page' : undefined}
                             className={`group relative flex min-h-[36px] items-center gap-3 rounded-md px-2.5 text-[12px] font-medium transition-colors ${
                               active
                                 ? 'bg-[#F97316] text-white font-semibold shadow-md shadow-[#F97316]/25'
                                 : 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
-                            } ${collapsed ? 'justify-center px-0' : ''}`}
+                            } ${isCollapsed ? 'justify-center px-0' : ''}`}
                           >
                             <Icon
                               aria-hidden="true"
@@ -1106,13 +1109,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                 active ? 'text-white' : 'text-slate-400 group-hover:text-white'
                               }`}
                             />
-                            {!collapsed && <span className="truncate">{item.name}</span>}
+                            {!isCollapsed && <span className="truncate">{item.name}</span>}
                           </Link>
 
                           {/* Render Dedicated Dashboard Workspace Sub-Navigation Group */}
                           {item.href === '/dashboard' && effectiveSubNav && effectiveSubNav.items.length > 0 && (
                             <section aria-label={effectiveSubNav.sectionTitle} className="my-2">
-                              {!collapsed && (
+                              {!isCollapsed && (
                                 <div className="mb-1 px-2.5">
                                   <span className="text-[10px] font-bold uppercase tracking-widest text-[#FF5B00]">
                                     {effectiveSubNav.sectionTitle}
@@ -1121,7 +1124,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                               )}
                               <nav
                                 aria-label={effectiveSubNav.navAriaLabel}
-                                className={`space-y-0.5 ${!collapsed ? 'ml-2 border-l border-white/20 pl-2' : ''}`}
+                                className={`space-y-0.5 ${!isCollapsed ? 'ml-2 border-l border-white/20 pl-2' : ''}`}
                               >
                                 {effectiveSubNav.items.map((subItem) => {
                                   const SubIcon = subItem.icon ?? LayoutDashboard;
@@ -1140,13 +1143,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                         effectiveSubNav.onSelect?.(subItem.id);
                                         if (onCloseMobile) onCloseMobile();
                                       }}
-                                      title={collapsed ? tooltipText : undefined}
+                                      title={isCollapsed ? tooltipText : undefined}
                                       aria-current={isActiveSub ? 'page' : undefined}
                                       className={`group relative flex min-h-[34px] w-full items-center justify-between rounded-md px-2.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
                                         isActiveSub
                                           ? 'bg-[#FF5B00] text-white font-semibold shadow-md shadow-[#FF5B00]/25'
                                           : 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
-                                      } ${collapsed ? 'justify-center px-0' : ''}`}
+                                      } ${isCollapsed ? 'justify-center px-0' : ''}`}
                                     >
                                       <div className="flex items-center gap-2.5 min-w-0">
                                         <SubIcon
@@ -1155,10 +1158,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                             isActiveSub ? 'text-white' : 'text-slate-400 group-hover:text-white'
                                           }`}
                                         />
-                                        {!collapsed && <span className="truncate">{subItem.label}</span>}
+                                        {!isCollapsed && <span className="truncate">{subItem.label}</span>}
                                       </div>
 
-                                      {!collapsed && countVal > 0 && (
+                                      {!isCollapsed && countVal > 0 && (
                                         <span
                                           className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums shrink-0 ${
                                             isActiveSub
@@ -1172,7 +1175,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                         </span>
                                       )}
 
-                                      {collapsed && countVal > 0 && (
+                                      {isCollapsed && countVal > 0 && (
                                         <span
                                           className={`absolute top-0.5 right-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[8.5px] font-bold tabular-nums ${
                                             isActiveSub
@@ -1203,13 +1206,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
         {/* ---- Bottom: user + logout ---- */}
         <div className="shrink-0 border-t border-white/10 p-3">
-          <div className={`flex items-center gap-2.5 ${collapsed ? 'flex-col' : ''}`}>
+          <div className={`flex items-center gap-2.5 ${isCollapsed ? 'flex-col' : ''}`}>
             {/* Avatar */}
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold text-white">
               {initials}
             </div>
 
-            {!collapsed && (
+            {!isCollapsed && (
               <>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[12px] font-medium text-white">{userName}</p>
@@ -1227,7 +1230,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               </>
             )}
 
-            {collapsed && (
+            {isCollapsed && (
               <button
                 type="button"
                 onClick={onLogout}
@@ -1245,10 +1248,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <button
               type="button"
               onClick={onToggleCollapse}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-md py-1.5 text-[10px] font-medium text-slate-500 transition hover:bg-white/10 hover:text-slate-300"
             >
-              {collapsed ? (
+              {isCollapsed ? (
                 <ChevronRight className="h-3.5 w-3.5" />
               ) : (
                 <>

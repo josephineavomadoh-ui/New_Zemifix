@@ -79,6 +79,27 @@ interface AuthContextType {
   refreshUser: () => Promise<void>;
 }
 
+async function readApiResponse(res: Response): Promise<Record<string, any>> {
+  const contentType = res.headers.get('content-type') || '';
+
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return {
+      message: `The server returned an unexpected response (HTTP ${res.status}). Please try again.`
+    };
+  }
+
+  try {
+    const data = await res.json();
+
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      return data;
+    }
+
+    return { message: 'The server returned an invalid response.' };
+  } catch {
+    return { message: 'The server returned an unreadable response. Please try again.' };
+  }
+}
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -97,7 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(true);
       const res = await fetch('/api/auth/me');
       if (res.ok) {
-        const data = await res.json();
+        const data = await readApiResponse(res);
         if (data.authenticated && data.user) {
           setUser(data.user);
           if (data.user.branch?.name) {
@@ -129,7 +150,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ email, password }),
       });
 
-      const data = await res.json();
+      const data = await readApiResponse(res);
       if (!res.ok) {
         return {
           success: false,
@@ -160,7 +181,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ code }),
       });
 
-      const data = await res.json();
+      const data = await readApiResponse(res);
       if (!res.ok) {
         return {
           success: false,
@@ -194,7 +215,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
       });
 
-      const data = await res.json();
+      const data = await readApiResponse(res);
       if (!res.ok) {
         return {
           success: false,
@@ -225,7 +246,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
       });
 
-      const data = await res.json();
+      const data = await readApiResponse(res);
       if (!res.ok) {
         return { success: false, error: data.message || data.error || 'Demo session failed' };
       }

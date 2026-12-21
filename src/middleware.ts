@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { verifySessionToken } from '@/src/lib/auth';
+import { verifyEdgeSessionToken } from '@/src/lib/edgeSession';
 
 const PUBLIC_PATHS = [
   '/',
@@ -128,7 +128,7 @@ export async function middleware(request: NextRequest) {
   const sessionCookie = request.cookies.get('zemifix_session')?.value;
 
   if (sessionCookie) {
-    const sessionPayload = await verifySessionToken(sessionCookie);
+    const sessionPayload = await verifyEdgeSessionToken(sessionCookie);
 
     if (sessionPayload) {
       const userRole = sessionPayload.role || '';
